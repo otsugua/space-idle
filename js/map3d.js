@@ -2,7 +2,7 @@
 // Drawn by the same three.js renderer as the ship, so it gets the same print (or photographic) finish.
 // Distances are squeezed (logarithmic for the planets, square-root for the stars); sizes are enlarged.
 import { BODIES } from './data.js';
-import { BODY_COLOR, LOOK } from './gl.js';
+import { LOOK } from './gl.js';
 import { brightStars, N_BRIGHT, EXTRA, G2S } from './catalog.js';
 
 const D2R = Math.PI / 180;
@@ -49,10 +49,13 @@ export function createMap3D(G, R) {
   const cam = new THREE.PerspectiveCamera(38, 1, 0.05, 4000);
   const view = { az: -0.6, el: 0.62, dist: 26, target: V(0, 0, 0), style: 1, scale: 'sun' };
   const res = new THREE.Vector2(1, 1);
-  const tex = {};           // planet maps read back from the main renderer
   const labels = [];        // {el, p (Vector3), cls, off}
   const picks = [];         // {id, p}: what a tap can choose
+  const bodies = [];        // {id, p, r, tilt}: the worlds the main renderer paints, exactly as in the 3D view
   let groups = {}, built = false, labRoot = null;
+  // the worlds themselves are painted by the main renderer underneath this layer: here they only hide what passes behind them
+  const occ = new THREE.MeshBasicMaterial({ colorWrite: false });
+  const ball = (p, r, id, tilt = 0) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r * 0.98, 32, 16), occ); m.position.copy(p); m.renderOrder = 0; bodies.push({ id, p: p.clone(), r, tilt }); return m; };
 
   // ---------- lines with a width in pixels (and dashes) ----------
   const lineMat = (col, w, op, dash = 0, gap = 0, add = false) => new THREE.ShaderMaterial({
@@ -96,42 +99,25 @@ export function createMap3D(G, R) {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aCol', new THREE.BufferAttribute(col, 3)); g.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
     const m = new THREE.Points(g, ptsMat(sizeK, add)); m.frustumCulled = false; m.renderOrder = 3; return m;
   }
-  function label(text, p, cls = '', sub = '') {
+  function label(text, p, cls = '', sub = '', near = 0) {
     const el = document.createElement('div'); el.className = 'ml ' + cls; el.innerHTML = `<b>${text}</b>${sub ? `<i>${sub}</i>` : ''}`;
-    labRoot.appendChild(el); const o = { el, p: p.clone ? p : V(...p), scale: view.scale }; labels.push(o); return o;
+    labRoot.appendChild(el); const o = { el, p: p.clone ? p : V(...p), scale: view.scale, near }; labels.push(o); return o;
   }
-
-  // ---------- planet maps ----------
-  function grabMaps() {
-    for (const id of [...PLANETS, 'lua', 'io', 'europa', 'ganimedes', 'calisto', 'tita', 'encelado', 'tritao', 'miranda']) {
-      if (tex[id] || !LOOK[id]) continue;
-      const b = R.readBody(id, 512); if (!b) { R.want(id, false); continue; }
-      const c = document.createElement('canvas'); c.width = b.w; c.height = b.h;
-      const im = c.getContext('2d').createImageData(b.w, b.h);
-      for (let y = 0; y < b.h; y++) im.data.set(b.px.subarray((b.h - 1 - y) * b.w * 4, (b.h - y) * b.w * 4), y * b.w * 4);
-      for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255;
-      c.getContext('2d').putImageData(im, 0, 0);
-      const s = document.createElement('canvas'); s.width = 512; s.height = 256; s.getContext('2d').drawImage(c, 0, 0, 512, 256);
-      const t = new THREE.CanvasTexture(s); t.colorSpace = THREE.SRGBColorSpace; tex[id] = t;
-      if (groups.mats && groups.mats[id]) { groups.mats[id].map = t; groups.mats[id].color.set(0xffffff); groups.mats[id].needsUpdate = true; }
-    }
-    return [...PLANETS].every(id => tex[id]);
-  }
-  const want = () => { for (const id of [...PLANETS, 'lua', 'io', 'europa', 'ganimedes', 'calisto', 'tita', 'encelado', 'tritao', 'miranda']) if (LOOK[id] && !tex[id]) R.want(id, false); };
 
   // ---------- the Solar System ----------
   const size = id => 0.1 * Math.pow(BODIES[id].R / 1000, 0.42);
+  const SUN_R = 0.5;
   function buildSun(st) {
-    const g = new THREE.Group(); groups.mats = {};
+    const g = new THREE.Group();
     const date = st.date;
     const holo = view.style === 2;
     const C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c, soft: 0xb9b0a0 };
-    // the Sun
-    const sun = new THREE.Mesh(new THREE.SphereGeometry(0.42, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff1d6 }));
+    // the Sun: its photosphere, spots and corona are painted by the main renderer, like every world
+    const sun = ball(V(0, 0, 0), SUN_R, 'sol', 7.25);
     g.add(sun);
-    g.add(points([{ p: [0, 0, 0], c: [1, 0.85, 0.6], s: 120 }, { p: [0, 0, 0], c: [1, 0.95, 0.85], s: 40 }], 1, true));
-    const light = new THREE.PointLight(0xfff4e6, 34, 0, 0); g.add(light);
-    g.add(new THREE.AmbientLight(0x8090a8, 0.5));
+    const sv = st.visited.includes('sol'), su = st.unlocked('sol');
+    label('The Sun', V(0, SUN_R + 0.55, 0), (st.sel === 'sol' ? 'sel ' : '') + (st.here === 'sol' ? 'here ' : '') + (sv ? 'vis' : su ? 'un' : 'lock'), su || sv ? '6.1 million km above it' : '');
+    picks.push({ id: 'sol', p: V(0, 0, 0), w: 1.2 });
     // the plane of the Earth's orbit: rings at 1, 5, 10, 30 and 100 AU, and spokes every 30°
     if (!holo) {
       for (const r of [1, 5, 10, 30, 100]) {
@@ -181,7 +167,7 @@ export function createMap3D(G, R) {
       });
       const surf = new THREE.Mesh(gg, sm); surf.renderOrder = 1; g.add(surf);
     }
-    if (holo) { const y0 = depth(0.6, 0) + 0.45; g.children.forEach(o => { if (o === sun || o.isPoints || o.isPointLight) o.position.y = y0; }); }
+    if (holo) { const y0 = depth(0.6, 0) + 0.45; sun.position.y = y0; bodies[0].p.y = y0; picks[0].p.y = y0; }
     // orbits, with their real tilt and shape
     for (const id of PLANETS) {
       const T = period(id), pts = [];
@@ -204,48 +190,45 @@ export function createMap3D(G, R) {
         fragmentShader: `varying vec3 vN; varying vec3 vV; void main(){ float f=pow(1.-abs(dot(vN,vV)),3.); gl_FragColor=vec4(vec3(0.49,0.6,0.75)*f*0.9,f*0.5); }` }));
       const nose = sq([Math.cos(255 * D2R), Math.sin(255 * D2R), 0.09]).map(x => x / rho(1.01));
       hp.scale.set(rho(120) * 1.25, rho(120) * 0.95, rho(120) * 1.25); hp.position.set(-nose[0] * 4.5, 0, -nose[2] * 4.5); g.add(hp);
-      label('Heliopause', V(nose[0] * rho(120), 1.2, nose[2] * rho(120)), 'zone', '120 AU · where the Sun’s wind ends');
+      label('Heliopause', V(nose[0] * rho(120), 1.2, nose[2] * rho(120)), 'zone' + (st.sel === 'heliopausa' ? ' sel' : ''), '120 AU · where the Sun’s wind ends');
       picks.push({ id: 'heliopausa', p: V(nose[0] * rho(120), 1.2, nose[2] * rho(120)), w: 1 });
     }
     // the worlds, lit by the Sun: enlarged, at their places on this date
     for (const id of PLANETS) {
       const p = sq(helio(id, date)), r = size(id), y = depth(p[0], p[2]);
-      const m = new THREE.MeshStandardMaterial({ color: tex[id] ? 0xffffff : new THREE.Color(...(BODY_COLOR[id] || [0.6, 0.6, 0.6])), map: tex[id] || null, roughness: 1, metalness: 0 });
-      groups.mats[id] = m;
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 24), m); ball.position.set(p[0], y + r * (holo ? 0.6 : 0), p[2]);
-      ball.rotation.z = (BODIES[id].tilt || 0) * D2R; g.add(ball);
-      if (LOOK[id] && LOOK[id].ring) {
-        const [i0, i1] = LOOK[id].ring, rg = new THREE.RingGeometry(r * i0, r * i1, 128, 1);
-        const c = document.createElement('canvas'); c.width = 256; c.height = 4; const x = c.getContext('2d');
-        for (let k = 0; k < 256; k++) { const f = k / 255, rr = i0 + (i1 - i0) * f; let a = id === 'saturno' ? (rr < 1.52 ? 0.18 : rr < 1.95 ? 0.85 : rr < 2.03 ? 0.05 : 0.6) : 0.35;
-          x.fillStyle = `rgba(${id === 'saturno' ? '226,208,170' : '180,200,210'},${a})`; x.fillRect(k, 0, 1, 4); }
-        const rt = new THREE.CanvasTexture(c);
-        const uvs = rg.attributes.uv, ps = rg.attributes.position;
-        for (let k = 0; k < uvs.count; k++) { const d = Math.hypot(ps.getX(k), ps.getY(k)); uvs.setXY(k, (d / r - i0) / (i1 - i0), 0.5); }
-        const ring = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ map: rt, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-        ring.position.copy(ball.position); ring.rotation.x = -Math.PI / 2 + (id === 'saturno' ? 0.47 : 1.7); g.add(ring);
-      }
+      const ba = ball(V(p[0], y + r * (holo ? 0.6 : 0), p[2]), r, id, BODIES[id].tilt || 0); g.add(ba);
+      const bp = ba.position;
       // moons the game visits, on little enlarged orbits
       const moons = Object.keys(BODIES).filter(k => BODIES[k].parent === id && LOOK[k]);
       moons.forEach((mid, j) => {
         const a = 2.0 + j * 0.65, ang = j * 2.1 + date / 864e5 * 0.05, mr = Math.max(0.025, size(mid) * 0.55);
-        const mm = new THREE.MeshStandardMaterial({ color: tex[mid] ? 0xffffff : new THREE.Color(...(BODY_COLOR[mid] || [0.6, 0.6, 0.6])), map: tex[mid] || null, roughness: 1 });
-        groups.mats[mid] = mm;
-        const mb = new THREE.Mesh(new THREE.SphereGeometry(mr, 24, 12), mm); mb.position.set(ball.position.x + Math.cos(ang) * r * a, ball.position.y + Math.sin(ang * 0.7) * r * 0.2, ball.position.z + Math.sin(ang) * r * a); g.add(mb);
-        picks.push({ id: mid, p: mb.position.clone(), w: 0.8 });
+        const mp = V(bp.x + Math.cos(ang) * r * a, bp.y + Math.sin(ang * 0.7) * r * 0.2, bp.z + Math.sin(ang) * r * a);
+        g.add(ball(mp, mr, mid, BODIES[mid].tilt || 0));
+        g.add(ribbon(circle(bp, Math.hypot(mp.x - bp.x, mp.z - bp.z), 64), lineMat(C.slate, 0.6, 0.3), true));
+        const mv = st.visited.includes(mid), mu = st.unlocked(mid);
+        // a moon's name shows only up close, or when it or its planet is the one in view
+        const focus = st.sel === mid || st.sel === id || st.here === mid || st.here === id;
+        label(BODIES[mid].name, V(mp.x, mp.y + mr + 0.1, mp.z), 'moon ' + (st.sel === mid ? 'sel ' : '') + (st.here === mid ? 'here ' : '') + (mv ? 'vis' : mu ? 'un' : 'lock'), '', focus ? 0 : 7);
+        picks.push({ id: mid, p: mp, w: 0.8 });
       });
       const vis = st.visited.includes(id), un = st.unlocked(id), here = st.here === id || BODIES[st.here] && BODIES[st.here].parent === id, sel = st.sel === id;
       const b = BODIES[id];
       const sub = holo ? `escape ${(Math.sqrt(2 * b.mu / b.R)).toFixed(1)} km/s` : `${b.a < 1.5 ? b.a.toFixed(2) : b.a.toFixed(1)} AU`;
-      label(b.name, V(ball.position.x, ball.position.y + r + 0.18, ball.position.z), (sel ? 'sel ' : '') + (here ? 'here ' : '') + (vis ? 'vis' : un ? 'un' : 'lock'), sub);
-      picks.push({ id, p: ball.position.clone(), w: 1 });
-      if (here) { g.add(ribbon(circle(V(ball.position.x, ball.position.y, ball.position.z), r * 1.9, 64), lineMat(C.verm, 1.6, 1), true)); }
+      label(b.name, V(bp.x, bp.y + r * (LOOK[id] && LOOK[id].ring ? 1.25 : 1) + 0.18, bp.z), (sel ? 'sel ' : '') + (st.here === id ? 'here ' : '') + (vis ? 'vis' : un ? 'un' : 'lock'), sub);
+      picks.push({ id, p: bp.clone(), w: 1 });
+      if (here) { g.add(ribbon(circle(V(bp.x, bp.y, bp.z), r * (LOOK[id] && LOOK[id].ring ? 2.6 : 1.9), 64), lineMat(C.verm, 1.6, 1), true)); }
     }
     // the route: from here to where the target will be when the ship arrives
-    const hs = st.here && (BODIES[st.here].kind === 'moon' ? BODIES[st.here].parent : st.here);
-    if (st.sel && hs && EL[hs] && EL[st.sel]) {
-      const from = sq(helio(hs, date)), to = sq(helio(st.sel, date + st.days * 864e5));
-      const A = V(from[0], from[1] + depth(from[0], from[2]), from[2]), B = V(to[0], to[1] + depth(to[0], to[2]), to[2]);
+    const sysOf = id => id && BODIES[id].kind === 'moon' ? BODIES[id].parent : id;
+    const hs = sysOf(st.here), ts = sysOf(st.sel);
+    const okEnd = id => id === 'sol' || EL[id];
+    if (st.sel && hs && ts && hs !== ts && okEnd(hs) && okEnd(ts)) {
+      let A = null, B = null;
+      if (hs !== 'sol') { const from = sq(helio(hs, date)); A = V(from[0], from[1] + depth(from[0], from[2]), from[2]); }
+      if (ts !== 'sol') { const to = sq(helio(ts, date + st.days * 864e5)); B = V(to[0], to[1] + depth(to[0], to[2]), to[2]); }
+      // the Sun: the ship reaches its closest pass on the far side, half an orbit later
+      const near = (o, k) => V(-o.x, 0, -o.z).setLength(SUN_R * k);
+      if (!A) A = near(B, 1.7); if (!B) B = near(A, 1.7);
       const pts = [];
       // a transfer orbit goes round the Sun: sweep the angle, ease the radius
       const a0 = Math.atan2(A.z, A.x), r0 = Math.hypot(A.x, A.z); let a1 = Math.atan2(B.z, B.x); const r1 = Math.hypot(B.x, B.z);
@@ -253,7 +236,7 @@ export function createMap3D(G, R) {
       for (let k = 0; k <= 120; k++) { const f = k / 120, e = f * f * (3 - 2 * f), a = a0 - da * f * 0 + da * f, rr = r0 + (r1 - r0) * e;
         const x = Math.cos(a) * rr, z = Math.sin(a) * rr; pts.push(V(x, holo ? depth(x, z) + 0.08 + Math.sin(Math.PI * f) * 0.3 : Math.sin(Math.PI * f) * 0.35 + A.y * (1 - f) + B.y * f, z)); }
       g.add(ribbon(pts, lineMat(C.verm, 2.2, 1, 0.22, 0.14)));
-      const ghost = size(st.sel);
+      const ghost = st.sel === 'sol' ? SUN_R * 0.5 : size(st.sel);
       g.add(ribbon(circle(B, ghost * 1.9, 48), lineMat(C.verm, 1.4, 0.9, 0.06, 0.06), true));
       label('Arrival', B.clone().add(V(0, -ghost - 0.25, 0)), 'arr', st.arrTxt);
     }
@@ -309,12 +292,13 @@ export function createMap3D(G, R) {
     // the Sun
     list.push({ p: [0, 0, 0], c: [1, 0.92, 0.75], s: 26 });
     label('The Sun', V(0, 0.55, 0), 'here', 'and every planet you have visited');
+    picks.push({ id: 'heliopausa', p: V(0, 0, 0), w: 0 }, { id: '@here', p: V(0, 0, 0), w: 0 });
     g.add(points(list, 1, true));
     return g;
   }
 
   // ---------- the Milky Way ----------
-  function buildGalaxy() {
+  function buildGalaxy(st) {
     const g = new THREE.Group(); const list = [];
     let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
     const gauss = () => { let u = 0; while (!u) u = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283 * rnd()); };
@@ -350,9 +334,10 @@ export function createMap3D(G, R) {
     g.add(points([{ p: [sun.x, sun.y, sun.z], c: [1, 0.9, 0.7], s: 18 }], 1, true));
     g.add(ribbon(circle(sun, 0.55, 48), lineMat(0xe0592f, 1.6, 1), true));
     label('You are here', sun.clone().add(V(0, 0.7, 0)), 'here', '26,000 ly from the centre');
-    label('Galactic centre', V(0, 1.2, 0), 'un', 'Sagittarius A*, a black hole of 4 million Suns');
+    label('Galactic centre', V(0, 1.2, 0), st.sel === 'sgra' ? 'sel' : st.visited.includes('sgra') ? 'vis' : 'un', 'Sagittarius A*, a black hole of 4 million Suns');
     g.add(ribbon([sun, V(0, 0.05, 0)], lineMat(0xe0592f, 1.6, 0.9, 0.3, 0.2)));
-    label('To Andromeda · 2.5 million ly', V(-22, 2, -10), 'zone');
+    label('To Andromeda · 2.5 million ly', V(-22, 2, -10), 'zone' + (st.sel === 'andromeda' ? ' sel' : ''));
+    picks.push({ id: 'sgra', p: V(0, 0, 0), w: 1 }, { id: 'andromeda', p: V(-22, 2, -10), w: 1 }, { id: '@here', p: sun.clone(), w: 0 });
     label('The Milky Way', V(0, 0, 50000 * K + 1.5), 'zone', 'about 100,000 light-years across');
     return g;
   }
@@ -361,24 +346,47 @@ export function createMap3D(G, R) {
   function build(st) {
     for (const k of Object.keys(groups)) if (groups[k] && groups[k].isObject3D) scene.remove(groups[k]);
     labels.forEach(l => l.el.remove()); labels.length = 0; picks.length = 0;
-    groups = { mats: groups.mats };
-    const g = view.scale === 'sun' ? buildSun(st) : view.scale === 'stars' ? buildStars(st) : buildGalaxy();
+    groups = {}; bodies.length = 0;
+    const g = view.scale === 'sun' ? buildSun(st) : view.scale === 'stars' ? buildStars(st) : buildGalaxy(st);
     groups.main = g; scene.add(g); built = true;
   }
-  function frame(W, H) {
+  // the camera for this frame: the main renderer needs it first, to paint the worlds where this layer expects them
+  function camUpdate() {
     const [cw, ch, pr] = G.size(); res.set(cw * pr, ch * pr);
-    scene.traverse(o => { if (o.material && o.material.uniforms && o.material.uniforms.uPR) o.material.uniforms.uPR.value = pr; });
     cam.aspect = cw / ch; cam.updateProjectionMatrix();
     const t = view.target, ce = Math.cos(view.el);
     cam.position.set(t.x + Math.cos(view.az) * ce * view.dist, t.y + Math.sin(view.el) * view.dist, t.z + Math.sin(view.az) * ce * view.dist);
     cam.lookAt(t);
-    // the chart sits off-centre, to the left of the panel
+    // the chart can sit off-centre, to leave room for the card
     cam.setViewOffset(cw, ch, view.offX || 0, view.offY || 0, cw, ch);
-    G.renderWith(scene, cam);
     cam.updateMatrixWorld();
+  }
+  // a world on the screen: centre, radius in pixels, its axes and the way to the Sun in the camera's frame
+  const _v = new THREE.Vector3(), _q = new THREE.Vector3();
+  function shown() {
+    const [cw, ch] = G.size(), out = [], E = cam.matrixWorldInverse.elements, k = cam.projectionMatrix.elements[5] * ch / 2;
+    const rot = v => [E[0] * v[0] + E[4] * v[1] + E[8] * v[2], E[1] * v[0] + E[5] * v[1] + E[9] * v[2], E[2] * v[0] + E[6] * v[1] + E[10] * v[2]];
+    const nrm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    for (const b of bodies) {
+      _v.copy(b.p).applyMatrix4(cam.matrixWorldInverse); const w = -_v.z; if (w < 0.05) continue;
+      _q.copy(b.p).project(cam); const x = (_q.x + 1) / 2 * cw, y = (1 - _q.y) / 2 * ch, R = b.r * k / w;
+      if (x < -R * 3 || x > cw + R * 3 || y < -R * 3 || y > ch + R * 3) continue;
+      // the pole, tipped by the world's obliquity; the other two axes square to it
+      const t = b.tilt * Math.PI / 180, ya = [Math.sin(t), Math.cos(t), 0], xa = nrm(cross([0, 0, 1], ya)), za = cross(xa, ya);
+      const L = b.id === 'sol' ? [0, 0, 1] : nrm(rot([-b.p.x, -b.p.y, -b.p.z]));
+      out.push({ id: b.id, x, y, R, w, B: [nrm(rot(xa)), nrm(rot(ya)), nrm(rot(za))], L });
+    }
+    return out.sort((a, b) => b.w - a.w);
+  }
+  function frame(W, H) {
+    const [cw, ch, pr] = G.size();
+    scene.traverse(o => { if (o.material && o.material.uniforms && o.material.uniforms.uPR) o.material.uniforms.uPR.value = pr; });
+    camUpdate();
+    G.renderWith(scene, cam);
     for (const l of labels) {
       const v = l.p.clone().project(cam); const x = (v.x + 1) / 2 * cw, y = (1 - v.y) / 2 * ch;
-      const on = v.z < 1 && x > -60 && x < cw + 60 && y > -20 && y < ch + 20;
+      const on = v.z < 1 && x > -60 && x < cw + 60 && y > -20 && y < ch + 20 && !(l.near && cam.position.distanceTo(l.p) > l.near);
       l.el.style.display = on ? '' : 'none'; if (on) l.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
     }
   }
@@ -386,14 +394,17 @@ export function createMap3D(G, R) {
   function pick(x, y) {
     const [cw, ch] = G.size(); let best = null, bd = 46;
     for (const q of picks) {
+      if (!q.w) continue;
       const v = q.p.clone().project(cam); if (v.z >= 1) continue;
       const d = Math.hypot((v.x + 1) / 2 * cw - x, (1 - v.y) / 2 * ch - y) / q.w;
       if (d < bd) { bd = d; best = q.id; }
     }
     return best;
   }
+  // where a world sits on the chart at this scale (the Sun's place when it isn't on it)
+  const posOf = id => { const q = picks.find(p => p.id === id); return q ? q.p.clone() : null; };
   return {
-    scene, cam, view, grabMaps, want, build, frame, pick,
+    scene, cam, view, build, frame, pick, camUpdate, shown, posOf, sunR: SUN_R,
     mount: root => { labRoot = root; },
     clear: () => { labels.forEach(l => l.el.remove()); labels.length = 0; }
   };

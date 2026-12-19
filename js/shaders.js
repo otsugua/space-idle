@@ -95,6 +95,41 @@ void main(){
 
 // ---------- Mapas de superfície por corpo: vec4(cor, altura) ----------
 export const BODY_GLSL = {
+sol: `
+vec4 surf(vec3 p,float la,float lo,vec2 uv){
+  // granules: cells of hot gas rising, about 1,000 km across, with darker lanes where it sinks again
+  float gid; float g=cells(p,62.,1.,gid);
+  float gid2; float g2=cells(p*1.6+3.1,62.,1.,gid2);
+  float gran=1.-smoothstep(0.25,0.95,g)*0.55-smoothstep(0.3,1.,g2)*0.25;
+  // brighter and dimmer patches across the disc: the granules are not all alike
+  float mott=0.5+0.5*snoise(p*9.+uSeed);
+  // the supergranule network, about 30,000 km across
+  float sid; float sg=cells(p,26.,1.,sid);
+  float net=smoothstep(0.55,0.95,sg);
+  // sunspot groups in two belts either side of the equator (they drift towards it through the 11-year cycle)
+  float spot=0., pen=0., fac=0.;
+  for(int i=0;i<9;i++){
+    vec3 h=hash3(vec3(float(i)*7.13,uSeed.y,3.7));
+    float lat=(h.x<0.5?1.:-1.)*(8.+h.y*24.), lon=h.z*360.;
+    vec3 c=normalize(vec3(cos(lat*D2R)*cos(lon*D2R),sin(lat*D2R),-cos(lat*D2R)*sin(lon*D2R)));
+    float d=acos(clamp(dot(p,c),-1.,1.))/D2R;
+    float sz=0.6+h.y*1.6;
+    // a leading spot and a trailing one, east-west along the belt
+    vec3 e=normalize(cross(vec3(0.,1.,0.),c));
+    vec3 c2=normalize(c+e*(0.02+0.03*h.x));
+    float d2=acos(clamp(dot(p,c2),-1.,1.))/D2R;
+    float wob=snoise(p*40.+float(i))*0.25;
+    spot=max(spot,1.-smoothstep(0.35*sz,0.5*sz,d+wob*0.3));
+    spot=max(spot,(1.-smoothstep(0.25*sz,0.38*sz,d2+wob*0.3))*step(0.4,h.x));
+    pen=max(pen,1.-smoothstep(0.8*sz,1.1*sz,min(d,d2*1.2)+wob*0.5));
+    fac=max(fac,(1.-smoothstep(1.5*sz,4.5*sz,min(d,d2)))*(0.5+0.5*snoise(p*30.+float(i)*3.)));
+  }
+  vec3 col=vec3(1.0,0.9,0.72)*(0.8+0.2*gran)*(0.93+0.07*mott)*(1.-net*0.07);
+  col*=1.+fac*0.12*(1.-pen);
+  col=mix(col,vec3(0.62,0.38,0.2)*(0.8+0.2*gran),pen*0.85);   // penumbra: filaments of cooler gas
+  col=mix(col,vec3(0.16,0.07,0.03),spot);                     // umbra: about 3,500 C, still bright, but dark beside the rest
+  return vec4(col,fract(gid*7.3));
+}`,
 proxb: `
 vec4 surf(vec3 p,float la,float lo,vec2 uv){
   // artist's impression: locked to its star, a sea on the day side and ice everywhere else
@@ -947,7 +982,7 @@ void main(){
 // Final pass: the 70s print look. Colours are pulled to a seven-ink palette and laid down
 // as halftone dots on a 45° screen, over paper with fibres and mottling.
 export const PRINT_FS = `
-uniform sampler2D uScene; uniform sampler2D uPlan; uniform vec2 uRes; uniform float uDpr; uniform float uDim; uniform vec3 uP[7]; uniform float uReal; uniform float uSkyM;
+uniform sampler2D uScene; uniform sampler2D uPlan; uniform vec2 uRes; uniform float uDpr; uniform float uDim; uniform float uDimP; uniform vec3 uP[7]; uniform float uReal; uniform float uSkyM;
 uniform float uArt; uniform sampler2D uBloom; uniform float uBloomK; uniform float uHalo; uniform vec4 uStr; uniform vec2 uPivot; uniform float uT;
 float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 // the sky; in a long exposure it is smeared along the way the stars move across the frame
@@ -1007,8 +1042,9 @@ vec3 photo(vec2 uv,vec2 px){
     float l=lum(sky); vec3 g=mix(vec3(0.16,0.32,0.62),vec3(1.0,0.66,0.32),smoothstep(0.02,0.22,l));
     sky=mix(sky,g*l*1.9,0.45); sky=mix(vec3(lum(sky)),sky,1.2);
   }
-  vec3 c=sky*(1.-pl.a)+pl.rgb;
-  vec3 b=texture2D(uBloom,uv).rgb;
+  // the sky and the worlds can be dimmed apart: the chart darkens its sky, never its planets
+  vec3 c=sky*(1.-uDim*0.72)*(1.-pl.a)+pl.rgb*(1.-uDimP*0.72);
+  vec3 b=texture2D(uBloom,uv).rgb*(1.-uDimP*0.72);
   if(uArt<2.5){
     c+=b*uBloomK*vec3(1.1,0.55,0.38)+b*b*uBloomK*0.5;                    // halation: film glows red around bright light
     // an anamorphic lens draws bright lights out into a long level streak
@@ -1020,7 +1056,6 @@ vec3 photo(vec2 uv,vec2 px){
     c+=b*uBloomK*vec3(0.9,0.92,1.0);
     c+=(b*vec3(1.1,0.55,0.38)+b*b*0.45)*uBloomK*uHalo;                  // a touch of film halation, warm round bright light
   }
-  c*=1.-uDim*0.72;
   c=aces(c*(uArt<2.5?1.0:1.15));
   c=pow(c,vec3(uArt<2.5?1.08:1.0));
   float gr=h21(floor(px*1.3)+uT)-0.5;
@@ -1061,7 +1096,7 @@ void main(){
   float m=0.;
   if(uReal>0.5){
     vec4 pl=texture2D(uPlan,uv); m=pl.a;
-    vec3 P=pl.rgb*(1.-uDim*0.72);
+    vec3 P=pl.rgb*(1.-uDimP*0.72);
     P=mix(vec3(lum(P)),P,1.12); P=P*1.06/(1.+P*0.06);
     if(uReal<1.5){
       // the disc in four-colour process; the glow of the air simply adds light
@@ -1092,7 +1127,7 @@ uniform sampler2D uTex; uniform sampler2D uAux; uniform vec2 uTexel;
 uniform vec3 uAtm; uniform float uAtmStr; uniform float uAtmTh; uniform vec3 uHaze2;
 uniform vec4 uOpt; // x: modo (0 normal,1 sem atmosfera,2 gigante) y: relevo z: aux w: escurecimento do limbo
 uniform vec4 uRing; // interior, exterior, tipo, detalhe
-uniform float uExpo; uniform float uFade; uniform float uAmb; uniform float uReal; uniform vec3 uLc;
+uniform float uExpo; uniform float uFade; uniform float uAmb; uniform float uReal; uniform vec3 uLc; uniform float uTime;
 vec2 uvOf(vec3 b){ return vec2(atan(-b.z,b.x)/(2.*PI)+0.5, asin(clamp(b.y,-1.,1.))/PI+0.5); }
 float h1(float x){ return fract(sin(x*127.1)*43758.5453); }
 float vn(float x){ float i=floor(x); float f=fract(x); f=f*f*(3.-2.*f); return mix(h1(i),h1(i+1.),f); }
@@ -1138,6 +1173,30 @@ vec3 mcr(vec3 p,float freq,float dens){
 void main(){
   vec2 p=(gl_FragCoord.xy-uC)/uR;
   float r2=dot(p,p);
+  if(uOpt.x>2.5){
+    // a star: it shines by itself. Darker and redder towards the edge, where we see higher, cooler gas (limb darkening);
+    // past the edge a thin red rim (the chromosphere) and the pearly corona, drawn out in streamers
+    vec3 sc=vec3(0.); float sa=0.;
+    if(r2<1.){
+      vec3 n=vec3(p,sqrt(1.-r2));
+      vec4 s=texture2D(uTex,uvOf(uM*n));
+      float mu=n.z;
+      // seen through a solar filter, as in the photographs: golden in the middle, orange-red and much darker at the edge
+      vec3 limb=1.-vec3(0.5,0.68,0.88)*(1.-pow(mu,0.7));
+      float boil=0.94+0.06*sin(uTime*0.9+s.a*40.);                 // the granules come and go in minutes
+      sc=s.rgb*vec3(1.,0.8,0.5)*limb*boil*0.98; sa=1.;
+    } else {
+      float r=sqrt(r2), h=r-1.;
+      float a=atan(p.y,p.x);
+      float st=0.55+0.45*vn(a*3.2+uOpt.y*7.)*vn(a*7.+2.)+0.35*pow(vn(a*11.+5.),3.);
+      float cor=exp(-h*7.)*0.55+exp(-h*2.4)*0.22*st+exp(-h*0.9)*0.05*st;
+      float chrom=exp(-h*uR*0.35)*0.6;
+      sc=uAtm*cor+vec3(1.,0.42,0.32)*chrom*step(h,0.04);
+      sc*=1.-smoothstep(uAtmTh*0.7,uAtmTh,h);
+    }
+    gl_FragColor=vec4(sc*uExpo*uLc,sa)*uFade;
+    return;
+  }
   vec4 ring=vec4(0.); float rz=-9.;
   if(uRing.z>0.5&&abs(uAxis.z)>0.0005){
     float z=-(p.x*uAxis.x+p.y*uAxis.y)/uAxis.z;

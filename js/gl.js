@@ -24,6 +24,8 @@ export const LOOK = {
   neptuno:  { atm: [0.45, 0.65, 1.0], atmStr: 0.7, atmTh: 0.03, mode: 2, limb: 0.55, seed: [7.7, 5.9, 4.8] },
   tritao:   { mode: 1, bump: 0.8, seed: [9.9, 2.7, 3.6] },
   plutao:   { atm: [0.42, 0.62, 1.0], atmStr: 0.3, atmTh: 0.06, mode: 1, bump: 1.3, seed: [1.1, 4.4, 8.6] },
+  // the Sun: it shines by itself (mode 3); its thin outer air, the corona, glows past the edge
+  sol:      { mode: 3, atm: [1.0, 0.86, 0.66], atmStr: 1, atmTh: 1.4, seed: [2.9, 6.7, 4.3] },
   // Volume II: artist's impressions
   proxb:    { lock: 1, atm: [0.75, 0.7, 0.66], atmStr: 0.45, atmTh: 0.035, mode: 0, bump: 0.7, seed: [2.4, 6.3, 1.7] },
   barnb:    { mode: 1, bump: 2.0, seed: [5.6, 1.2, 8.3] },
@@ -35,7 +37,7 @@ export const BODY_COLOR = {
   terra: [0.2, 0.35, 0.6], lua: [0.55, 0.55, 0.55], venus: [0.9, 0.85, 0.7], marte: [0.75, 0.45, 0.3], mercurio: [0.55, 0.52, 0.5],
   ceres: [0.3, 0.3, 0.3], jupiter: [0.8, 0.7, 0.55], io: [0.85, 0.75, 0.4], europa: [0.8, 0.75, 0.65], ganimedes: [0.5, 0.47, 0.42],
   calisto: [0.3, 0.27, 0.24], saturno: [0.85, 0.76, 0.58], tita: [0.85, 0.6, 0.28], encelado: [0.95, 0.95, 0.96], urano: [0.65, 0.85, 0.88],
-  miranda: [0.6, 0.6, 0.6], neptuno: [0.38, 0.56, 0.84], tritao: [0.8, 0.75, 0.7], plutao: [0.78, 0.65, 0.52],
+  miranda: [0.6, 0.6, 0.6], neptuno: [0.38, 0.56, 0.84], tritao: [0.8, 0.75, 0.7], plutao: [0.78, 0.65, 0.52], sol: [1, 0.86, 0.62],
   proxb: [0.55, 0.5, 0.5], barnb: [0.35, 0.3, 0.28], epserib: [0.75, 0.68, 0.58], tauf: [0.75, 0.8, 0.85], trap1e: [0.35, 0.45, 0.55]
 };
 
@@ -208,27 +210,31 @@ export function createGL(canvas) {
   }
 
   // Pedir o mapa de um corpo (gera em faixas ao longo de vários fotogramas)
-  function want(id, prio) {
-    let e = bodies.get(id);
+  // mini: a 512 x 256 copy kept apart, for the chart, where every world is small and all are on screen at once
+  function want(id, prio, mini) {
+    const key = mini ? id + '~m' : id;
+    let e = bodies.get(key);
     if (!e) {
       const L = LOOK[id]; if (!L) return null;
-      const w = TEXW, h = TEXW / 2;
-      e = { id, w, h, row: 0, pass: 0, done: false, tex: tex(w, h), aux: L.aux ? tex(w, h) : null, used: performance.now() };
+      const w = mini ? 512 : TEXW, h = w / 2;
+      e = { id, key, mini: !!mini, w, h, row: 0, pass: 0, done: false, tex: tex(w, h), aux: L.aux ? tex(w, h) : null, used: performance.now() };
       e.fbo = fboFor(e.tex); if (e.aux) e.fboAux = fboFor(e.aux);
-      bodies.set(id, e);
-      if (prio) queue.unshift(id); else queue.push(id);
+      bodies.set(key, e);
+      if (prio) queue.unshift(key); else queue.push(key);
       evict();
     }
     e.used = performance.now();
     return e;
   }
-  const KEEP = 8; // worlds kept in memory: a planet and its four moons fit
+  const KEEP = 8; // full-size worlds kept in memory: a planet and its four moons fit (the chart's small copies don't count)
+  let pins = new Set(); // worlds the game is showing: never thrown away, whatever else is asked for
   function evict() {
-    if (bodies.size <= KEEP) return;
-    const list = [...bodies.values()].filter(e => e.done).sort((a, b) => a.used - b.used);
-    while (bodies.size > KEEP && list.length) {
+    const full = [...bodies.values()].filter(e => !e.mini);
+    let n = full.length; if (n <= KEEP) return;
+    const list = full.filter(e => e.done && !pins.has(e.id)).sort((a, b) => a.used - b.used);
+    while (n > KEEP && list.length) {
       const e = list.shift(); gl.deleteTexture(e.tex); if (e.aux) gl.deleteTexture(e.aux);
-      gl.deleteFramebuffer(e.fbo); if (e.fboAux) gl.deleteFramebuffer(e.fboAux); bodies.delete(e.id);
+      gl.deleteFramebuffer(e.fbo); if (e.fboAux) gl.deleteFramebuffer(e.fboAux); bodies.delete(e.key); n--;
     }
   }
 
@@ -298,7 +304,7 @@ export function createGL(canvas) {
 
   const PAL = new Float32Array(['#15110e', '#f2e8d3', '#d9532b', '#8e2a1a', '#7c8a9c', '#c9a24a', '#33507a']
     .flatMap(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)));
-  function finish(dim) {
+  function finish(dim, dimP) {
     if (!scene) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, W, H);
@@ -325,7 +331,7 @@ export function createGL(canvas) {
     gl.uniform1f(pr.u.uArt, art.mode); gl.uniform1f(pr.u.uBloomK, art.bloomK); gl.uniform1f(pr.u.uT, art.t); if (pr.u.uHalo) gl.uniform1f(pr.u.uHalo, art.halo || 0);
     gl.uniform4f(pr.u.uStr, art.apex[0] * dpr, H - art.apex[1] * dpr, art.zoom, art.spin); gl.uniform2f(pr.u.uPivot, art.pivot[0] * dpr, H - art.pivot[1] * dpr);
     gl.uniform2f(pr.u.uRes, W, H); gl.uniform4f(pr.u.uRect, 0, 0, W, H);
-    gl.uniform1f(pr.u.uDim, dim || 0); gl.uniform1f(pr.u.uDpr, dpr);
+    gl.uniform1f(pr.u.uDim, dim || 0); if (pr.u.uDimP) gl.uniform1f(pr.u.uDimP, dimP == null ? dim || 0 : dimP); gl.uniform1f(pr.u.uDpr, dpr);
     gl.uniform3fv(pr.u.uP, PAL); gl.uniform1f(pr.u.uReal, real); gl.uniform1f(pr.u.uSkyM, skyM);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
@@ -413,13 +419,13 @@ export function createGL(canvas) {
   // Desenha um corpo. o = {spin, L:[x,y,z] (vista), fade, expo, tiltX, V: extra rotation of the view (camera orbit)}
   function drawBody(id, x, y, R, o) {
     const L = LOOK[id]; if (!L) return false;
-    const e = want(id, false);
+    const e = want(id, false, o.mini);
     if (!e || !e.done) return false;
     if (plan) gl.bindFramebuffer(gl.FRAMEBUFFER, plan.fbo);
     const pr = progs.body; useQuad(pr);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const cx = x * dpr, cy = H - y * dpr, r = Math.max(0.5, R * dpr);
-    const ext = r * (L.ring ? L.ring[1] + 0.05 : 1 + (L.atmTh || 0) + 0.02);
+    const ext = r * (L.ring ? L.ring[1] + 0.05 : 1 + (L.atmTh || 0) + 0.02) * (o.ext || 1);
     gl.uniform2f(pr.u.uRes, W, H);
     gl.uniform4f(pr.u.uRect, cx - ext, cy - ext, cx + ext, cy + ext);
     gl.uniform2f(pr.u.uC, cx, cy); gl.uniform1f(pr.u.uR, r);
@@ -447,6 +453,7 @@ export function createGL(canvas) {
     gl.uniform4f(pr.u.uRing, rg ? rg[0] : 0, rg ? rg[1] : 0, rg ? rg[2] : 0, Math.min(1, Math.max(0, (r - 60) / 500)));
     gl.uniform1f(pr.u.uReal, real);
     gl.uniform1f(pr.u.uExpo, o.expo || 1); gl.uniform1f(pr.u.uFade, o.fade == null ? 1 : o.fade); gl.uniform1f(pr.u.uAmb, o.amb || 0.012);
+    if (pr.u.uTime) gl.uniform1f(pr.u.uTime, performance.now() / 1000);
     gl.uniform3fv(pr.u.uLc, o.lc || [1, 1, 1]);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     return true;
@@ -466,6 +473,9 @@ export function createGL(canvas) {
     setObs: p => { obs = p; },
     setArt: o => { art = Object.assign(art, o); }, getArt: () => art,
     // a planet's map, read back small for other renderers (the 3D chart)
+    pin: ids => { pins = new Set(ids); },
+    readyMini: id => { const e = bodies.get(id + '~m'); return !!(e && e.done); },
+    readyFull: id => { const e = bodies.get(id); return !!(e && e.done); },
     readBody: (id, w) => { const e = bodies.get(id); if (!e || !e.done) return null;
       gl.bindFramebuffer(gl.FRAMEBUFFER, e.fbo); const px = new Uint8Array(e.w * e.h * 4); gl.readPixels(0, 0, e.w, e.h, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { w: e.w, h: e.h, px }; },

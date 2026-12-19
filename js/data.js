@@ -185,6 +185,18 @@ export const BODIES = {
       'Sunlight takes about five and a half hours to get here.'
     ]
   },
+  // The Sun: not a landing, an orbit like NASA's Parker Solar Probe, which dips to 9.86 solar radii from the centre
+  // (6.9 million km; 6.1 million km above the surface) and swings back out to about Venus. a is that closest distance.
+  sol: {
+    name: 'Sun', the: 1, sub: 'Our star · 6.1 million km above its surface', kind: 'star', a: 0.046, mu: 1.32712440018e11, R: 695700,
+    park: { type: 'sun', rp: 0.046, ra: 0.73 }, rad: 11, by: 'mercurio', local: 'corona', tilt: 7.25, spin: 0.15,
+    radTxt: 'heat on the shield, about 1,400 °C',
+    facts: [
+      'The Sun holds 99.86% of all the mass in the Solar System.',
+      'Here the front of the heat shield reaches about 1,400 °C, while the instruments behind it stay near 30 °C. Parker Solar Probe, the closest a spacecraft has come, does just this.',
+      'The corona, the Sun\'s thin outer air, is over a million degrees: hundreds of times hotter than the surface below it. Why is still not fully understood.'
+    ]
+  },
   heliopausa: {
     name: 'Heliopause', the: 1, sub: 'Where the Sun\'s wind ends', kind: 'edge', a: 121, mu: 0, R: 0,
     rad: 7, by: 'plutao', local: 'interstellar',
@@ -266,13 +278,15 @@ Object.assign(BODIES, {
 });
 export const VOL2 = ['proxb', 'barnb', 'epserib', 'tauf', 'trap1e', 'sgra', 'andromeda'];
 
-export const ORDER = ['terra','lua','venus','marte','mercurio','ceres','jupiter','io','europa','ganimedes','calisto',
+export const ORDER = ['terra','lua','venus','marte','mercurio','sol','ceres','jupiter','io','europa','ganimedes','calisto',
   'saturno','tita','encelado','urano','miranda','neptuno','tritao','plutao','heliopausa'];
 
 // Regions: encounter rate (per second of play) and object types
 export const REGIONS = {
   leo:      { name: 'Low Earth orbit', rate: 0.42, mix: { debris: 0.85, S: 0.08, C: 0.05, Q: 0.02 } },
   cislunar: { name: 'Cislunar space', rate: 0.36, mix: { debris: 0.38, S: 0.26, C: 0.16, M: 0.05, Q: 0.03, V: 0.03, E: 0.02, rubble: 0.07 } },
+  // near the Sun only what is falling in survives long: fragments of sungrazing comets (SOHO has found more than 5,000) and some rock
+  corona:   { name: 'Near the Sun', rate: 0.2, like: 'inner', mix: { comet: 0.55, S: 0.16, rubble: 0.15, M: 0.06, Q: 0.08 } },
   inner:    { name: 'Inner Solar System', rate: 0.32, mix: { S: 0.35, C: 0.24, M: 0.08, comet: 0.12, Q: 0.03, V: 0.05, E: 0.03, A: 0.01, rubble: 0.09 } },
   mars:     { name: 'Mars orbit', rate: 0.36, mix: { S: 0.28, C: 0.35, M: 0.07, comet: 0.1, D: 0.03, V: 0.03, A: 0.02, Q: 0.02, rubble: 0.1 } },
   belt:     { name: 'Asteroid belt', rate: 0.8, mix: { C: 0.415, B: 0.05, S: 0.14, M: 0.08, V: 0.04, P: 0.04, D: 0.02, K: 0.03, L: 0.015, A: 0.01, R: 0.005, O: 0.005, E: 0.01, comet: 0.02, rubble: 0.12 } },
@@ -339,12 +353,13 @@ export const TYPE_ORDER = ['C', 'B', 'S', 'Q', 'M', 'V', 'E', 'D', 'P', 'A', 'K'
 
 // Worlds: data for the catalogue (day = sunrise to sunrise; orbit = around the Sun, or around the planet for moons)
 export const WORLD_GROUPS = [
-  ['Inner worlds', ['terra', 'lua', 'mercurio', 'venus', 'marte']], ['Asteroid belt', ['ceres']],
+  ['The Sun', ['sol']], ['Inner worlds', ['terra', 'lua', 'mercurio', 'venus', 'marte']], ['Asteroid belt', ['ceres']],
   ['Jupiter', ['jupiter', 'io', 'europa', 'ganimedes', 'calisto']], ['Saturn', ['saturno', 'tita', 'encelado']],
   ['Ice giants', ['urano', 'miranda', 'neptuno', 'tritao']], ['Beyond', ['plutao']]
 ];
 export const WORLD_GROUPS2 = [['Other stars', ['proxb', 'barnb', 'epserib', 'tauf', 'trap1e']], ['The galaxies', ['sgra', 'andromeda']]];
 export const WORLD = {
+  sol: { day: '25 days at the equator, 34 at the poles', orbit: 'round the galaxy in about 230 million years', g: '274 m/s²', moons: '8 planets', temp: '5,500 °C surface · 15 million °C core', atm: 'Corona, over 1 million °C', ink: '#e0a040' },
   terra: { day: '24 h', orbit: '365.25 days', g: '9.8 m/s²', moons: '1', temp: '15 °C', atm: 'N₂ · O₂', ink: '#33507a' },
   lua: { day: '29.5 days', orbit: '27.3 days', g: '1.6 m/s²', moons: '0', temp: '−173 to 127 °C', atm: 'None', ink: '#b8b2a6' },
   mercurio: { day: '176 days', orbit: '88 days', g: '3.7 m/s²', moons: '0', temp: '−180 to 430 °C', atm: 'None', ink: '#8a8078' },

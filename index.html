@@ -666,7 +666,23 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
 
 /* the 3D chart */
 #mapLab{position:fixed;inset:0;pointer-events:none;z-index:2;overflow:hidden;display:none;clip-path:inset(calc(var(--gt) + 46px) 0 0 0)}
-@media (min-width:700px){#mapLab{clip-path:inset(calc(var(--gt) + 46px) calc(var(--pw) + var(--gr) + 6px) 0 0)}}
+/* the map card: small, beside the chosen world, instead of a list down the side */
+@media (min-width:761px) and (min-aspect-ratio:1/1){
+  body.map3d #sheetMap{left:calc(40% + 74px);right:auto;top:max(calc(var(--gt) + 58px),calc(50% - 150px));bottom:auto;width:min(330px,calc(60% - 100px - var(--gr)));max-height:calc(100% - max(calc(var(--gt) + 58px),calc(50% - 150px)) - var(--gb));padding:16px 18px 14px}
+}
+body.map3d #sheetMap .ph{margin-bottom:2px}
+body.map3d #sheetMap .pt{font-size:26px}
+#mapList .msub{font:400 11.5px/1.5 "Space Mono",monospace;color:var(--soft);margin:0 0 10px}
+#mapList .mhd{font:700 10px Jost,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--soft);margin:12px 0 6px}
+.mchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+.mchip{font:700 10px/1 Jost,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--cream);background:transparent;border:1.5px solid rgba(242,232,211,.55);padding:8px 10px;cursor:pointer}
+.mchip i{font:400 10px "Space Mono",monospace;font-style:normal;letter-spacing:0;text-transform:none;margin-left:7px;opacity:.75}
+.mchip.on{background:var(--cream);color:var(--ink);border-color:var(--cream)}
+.mchip.no{border-style:dashed;opacity:.62}
+.mchip.back{border-color:transparent;padding-left:0;color:var(--soft)}
+#mapList .opts{padding:0 0 6px}
+#mapLab .ml.moon{font-size:9px;letter-spacing:.2em;color:rgba(242,232,211,.82)}
+#mapLab .ml.moon.lock{color:#7c8a9c}
 body.map3d:has(#sheetMap:not([hidden])) #mapLab,body.map3d:has(#sheetMap:not([hidden])) #mapBar{display:block}
 body.map3d #strip{display:none}
 body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
@@ -686,7 +702,7 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
 #mapBar button.on{border-color:var(--cream);background:var(--cream);color:var(--ink)}
 #mapBar span{display:block;margin-top:9px;font:400 10px "Space Mono",monospace;color:rgba(242,232,211,.55)}
 @media (max-width:760px),(max-aspect-ratio:1/1){
-  body.map3d #sheetMap{max-height:52%}
+  body.map3d #sheetMap{max-height:44%}
   #mapBar{top:calc(var(--gt) + 50px);bottom:auto;left:var(--gx);right:var(--gr);white-space:nowrap}
   #mapBar button{padding:8px 9px;margin-right:4px;letter-spacing:.12em;font-size:9px}
   #mapBar span{display:none}
@@ -733,7 +749,7 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
   </footer>
 
   <section id="sheetMap" class="panel" hidden aria-label="Map">
-    <div class="ph"><div><p class="k" id="mapKick">Chart of the Solar System</p><h2 class="pt">Map</h2></div><button class="close" aria-label="Close">×</button></div>
+    <div class="ph"><div><p class="k" id="mapKick">Chart of the Solar System</p><h2 class="pt" id="mapTitle">Map</h2></div><button class="close" aria-label="Close">×</button></div>
     <div id="strip"></div>
     <div id="mapList"></div>
   </section>

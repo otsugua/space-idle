@@ -52,13 +52,17 @@ function inSystem(fromId, toId) {
   return { dv: d1 + d2, t: Math.PI * sq(a * a * a / P.mu), dist: Math.abs(r2 - r1), helio: false };
 }
 
+// The Sun "destination" is a Parker Solar Probe-like orbit round the Sun itself: closest pass
+// rp, farthest ra. Arriving or leaving happens at its closest pass, where it is fastest.
+const parkerV = b => { const rp = b.park.rp * AU, ra = b.park.ra * AU; return sq(MU_SUN * (2 / rp - 2 / (rp + ra))); };
+
 function interplanetary(fromId, toId) {
   const A = BODIES[fromId], B = BODIES[toId];
   const PA = BODIES[sysOf(fromId)], PB = BODIES[sysOf(toId)];
   const r1 = PA.a * AU, r2 = PB.a * AU;
   const h = hohmann(MU_SUN, r1, r2);
-  const d1 = A.kind === 'moon' ? moonEndDv(A, h.d1) : escapeDv(A, h.d1);
-  const d2 = B.kind === 'moon' ? moonEndDv(B, h.d2) : escapeDv(B, h.d2);
+  const end = (b, d, t) => b.kind === 'star' ? Math.abs(parkerV(b) - t) : b.kind === 'moon' ? moonEndDv(b, d) : escapeDv(b, d);
+  const d1 = end(A, h.d1, h.t1), d2 = end(B, h.d2, h.t2);
   return { dv: d1 + d2, t: h.t, dist: Math.abs(r2 - r1), helio: true };
 }
 
@@ -68,7 +72,9 @@ function toEdge(fromId, cruise) {
   const dist = (BODIES.heliopausa.a - PA.a) * AU;
   const vEsc = sq(2 * MU_SUN / (PA.a * AU)), vOrb = sq(MU_SUN / (PA.a * AU));
   const vinf = sq(cruise * cruise + vEsc * vEsc) - vOrb; // relativo ao planeta, depois do escape solar
-  const dv = BODIES[fromId].kind === 'moon' ? moonEndDv(BODIES[fromId], vinf) : escapeDv(BODIES[fromId], vinf);
+  const A = BODIES[fromId];
+  // from the Sun's closest pass the burn is cheap: the Oberth effect at nearly 200 km/s
+  const dv = A.kind === 'star' ? Math.max(0, sq(cruise * cruise + vEsc * vEsc) - parkerV(A)) : A.kind === 'moon' ? moonEndDv(A, vinf) : escapeDv(A, vinf);
   return { dv, t: dist / cruise, dist, helio: true };
 }
 
