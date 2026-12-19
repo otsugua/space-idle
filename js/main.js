@@ -3281,7 +3281,7 @@ if (location.search.includes('debug')) window.__si = {
 const toggleSheet = (id, render) => { const o = $(id).hidden; closeSheets(); closeHangar(); if (o) { $(id).hidden = false; render && render(); hint(''); } sfx.tap(); };
 $('bMap').onclick = () => toggleSheet('sheetMap', renderMap);
 $('bMsg').onclick = () => { menu(false); toggleSheet('sheetMsg', renderMsgs); };
-$('bSet').onclick = () => { menu(false); toggleSheet('sheetSet', renderSettings); };
+$('bSet').onclick = () => { menu(false); toggleSheet('sheetSet', () => { bkHide(); renderSettings(); }); };
 // ----- the menu: everything that isn't the counter, the cargo and the map -----
 function menu(open) {
   const m = $('menu'); if (open == null) open = m.hidden;
@@ -3411,6 +3411,64 @@ $('swTunnel').onclick = () => { S.tunnel = S.tunnel === false; renderSettings();
 // auto, then cinematic down to simple, then auto again
 $('swGfx').onclick = () => { const o = ['auto', 3, 2, 1, 0], i = o.indexOf(S.gfx == null ? 'auto' : S.gfx); S.gfx = o[(i + 1) % o.length]; applyGfx(); renderSettings(); sfx.tap(); save(); };
 $('bRestart').onclick = () => { closeSheets(); askRestart(); sfx.tap(); };
+
+// ---------- backup code: the whole save as one line of text, to carry a journey to another device ----------
+// "SPACEIDLE1." + the save compressed (deflate) in base64url, or "SPACEIDLE0." uncompressed where the browser can't compress.
+// The home-screen app on iPhone and iPad keeps its own storage, apart from Safari's: this is also how a journey moves between the two.
+const b64u = u8 => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64u = t => { const r = atob(t.replace(/-/g, '+').replace(/_/g, '/')), u8 = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) u8[i] = r.charCodeAt(i); return u8; };
+const squeeze = async (u8, st) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(st)).arrayBuffer());
+async function backupCode() {
+  S.t = Date.now();
+  const raw = new TextEncoder().encode(JSON.stringify(S));
+  if (typeof CompressionStream === 'function') { try { return 'SPACEIDLE1.' + b64u(await squeeze(raw, new CompressionStream('deflate'))); } catch (e) { } }
+  return 'SPACEIDLE0.' + b64u(raw);
+}
+// the save in a code, or null when it isn't one; 'old' when it is, but this browser can't open it
+async function readBackup(txt) {
+  const m = String(txt || '').replace(/\s+/g, '').match(/^SPACEIDLE([01])\.([A-Za-z0-9_-]+)$/);
+  if (!m) return null;
+  try {
+    let u8 = unb64u(m[2]);
+    if (m[1] === '1') { if (typeof DecompressionStream !== 'function') return 'old'; u8 = await squeeze(u8, new DecompressionStream('deflate')); }
+    const c = JSON.parse(new TextDecoder().decode(u8));
+    const ok = c && typeof c === 'object' && [1, 2, 3, 4].includes(c.v) && BODIES[c.loc] && (!c.trip || BODIES[c.trip.to]) && c.res && c.lv;
+    return ok ? c : null;
+  } catch (e) { return null; }
+}
+function bkShow(mode, text, msg, bad) {
+  const box = $('bkBox'), t = $('bkIn');
+  box.hidden = false; box.dataset.mode = mode;
+  t.value = text; t.readOnly = mode === 'show'; t.placeholder = mode === 'paste' ? 'Paste a backup code here' : '';
+  $('bkGo').hidden = mode !== 'paste'; $('bkCancel').textContent = mode === 'show' ? 'Done' : 'Cancel';
+  bkMsg(msg, bad);
+  if (mode === 'show') { t.focus({ preventScroll: true }); t.select(); } else t.focus();
+}
+function bkMsg(msg, bad) { const e = $('bkMsg'); e.textContent = msg || ''; e.classList.toggle('bad', !!bad); }
+function bkHide() { $('bkBox').hidden = true; $('bkIn').value = ''; bkMsg(''); }
+$('bkCopy').onclick = async () => {
+  sfx.tap();
+  const p = backupCode();
+  let ok = false;
+  // Safari only lets a page copy while the tap is still fresh: hand the clipboard a promise of the code
+  try { if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': p.then(c => new Blob([c], { type: 'text/plain' })) })]); ok = true; } } catch (e) { ok = false; }
+  const code = await p;
+  if (!ok) { try { await navigator.clipboard.writeText(code); ok = true; } catch (e) { ok = false; } }
+  bkShow('show', code, ok ? `Copied: ${nf(code.length, 0)} characters. Keep it in a note or a message to yourself. It holds this journey as it is now.`
+    : "This page can't copy by itself here. Select the whole code and copy it.");
+};
+$('bkLoad').onclick = () => { sfx.tap(); bkShow('paste', '', 'Paste a code you copied from Space Idle, then load it.'); };
+$('bkCancel').onclick = () => { sfx.tap(); bkHide(); };
+$('bkGo').onclick = async () => {
+  const c = await readBackup($('bkIn').value);
+  if (!c || c === 'old') { bkMsg(c === 'old' ? "This browser is too old to open this code. Try a newer one." : "That isn't a whole Space Idle backup code. Check that it was copied from start to end.", true); return; }
+  const when = new Date(c.t || Date.now()).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  bkHide(); closeSheets();
+  ask({ kick: 'Backup code', html: `This code holds ${esc(c.ship || 'a ship')}, ${c.trip ? 'en route to ' + esc(nm(c.trip.to)) : 'orbiting ' + esc(nm(c.loc))}, mission ${pad2(c.mission || 1)}, saved ${esc(when)}. Load it? This journey would be replaced.`,
+    yes: 'Load it', danger: true,
+    go: () => { resetRun(); boot({ S: c }); syncMods(); $('intro').hidden = false; $('intro').classList.remove('out'); $('ui').classList.add('off');
+      cloud.T0 = Date.now(); save(true); } });
+};
 // the chart: drag turns it, two fingers or the wheel zoom, a tap picks the world under the finger
 function mapTurn(dx, dy) { const v = MAP.view; v.az += dx * 0.006; v.el = clamp(v.el + dy * 0.005, 0.06, 1.45); }
 function mapZoom(k) { const v = MAP.view, d = MAPV[v.scale]; v.dist = clamp(v.dist * k, d.min, d.max * mapK()); }
