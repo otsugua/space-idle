@@ -171,7 +171,7 @@ if (MAP) { const ml = document.createElement('div'); ml.id = 'mapLab'; document.
   bar.querySelectorAll('button').forEach(b => b.onclick = () => { MAP.view.scale = b.dataset.s; buzz(8); mapBuild(); mapFocus(sel && scaleOf(sel) === b.dataset.s ? sel : mapHere(), true); }); }
 function mapState() {
   const c = sel && !BODIES[sel].v2 ? check(sel) : null, o = c && c.opts[0];
-  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, here: S.trip ? null : S.loc, sel, days: o ? o.days : 0,
+  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, here: S.trip ? null : S.loc, sel, route: !!(sel && unlocked(sel) && !S.trip), days: o ? o.days : 0,
     arrTxt: o ? fDate(S.born + (S.days + o.days) * 864e5) + ' · ' + fDays(o.days) : '' };
 }
 // where the chart's camera starts at each scale, and how near or far it can go
@@ -408,6 +408,7 @@ function mapFit() {
   if (wide) { X = W * 0.4; Y = (gt + 46 + H) / 2; }
   else { const r = $('sheetMap').getBoundingClientRect(), top = $('mapBar').getBoundingClientRect().bottom + 6; Y = (top + Math.max(top + 80, r.top)) / 2; }
   MAP.view.offX = W / 2 - X; MAP.view.offY = H / 2 - Y;
+  const c = $('sheetMap').getBoundingClientRect(); MAP.view.avoid = [c.left - 50, c.top - 8, c.right + 50, c.bottom];
 }
 // ---------- the look: photographic light with a touch of film halation (?art=0..3 still picks the older looks, for tests) ----------
 const ART_Q = new URLSearchParams(location.search).get('art'), ART = ART_Q == null ? 3 : +ART_Q;
@@ -1998,7 +1999,8 @@ function drawChartWorlds() {
     if (b.R < 0.6) continue;
     const v = VIEW[b.id] || { a0: 0 }, mini = !(R.readyFull && R.readyFull(b.id));
     if (b.id === 'sol') R.drawSun(b.x, b.y, 1, b.R * 0.9, 0.5, [1, 0.86, 0.66]);
-    R.drawBody(b.id, b.x, b.y, b.R, { spin: v.a0 + tt * 0.05 * (BODIES[b.id].spin || 1), L: b.L, B: b.B, expo: 1.0, mini });
+    // a touch of light on the night side, so a world seen against the Sun still shows its face on the chart
+    R.drawBody(b.id, b.x, b.y, b.R, { spin: v.a0 + tt * 0.05 * (BODIES[b.id].spin || 1), L: b.L, B: b.B, expo: 1.0, mini, amb: 0.07 });
   }
 }
 function render() {

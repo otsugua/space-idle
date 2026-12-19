@@ -222,7 +222,7 @@ export function createMap3D(G, R) {
     const sysOf = id => id && BODIES[id].kind === 'moon' ? BODIES[id].parent : id;
     const hs = sysOf(st.here), ts = sysOf(st.sel);
     const okEnd = id => id === 'sol' || EL[id];
-    if (st.sel && hs && ts && hs !== ts && okEnd(hs) && okEnd(ts)) {
+    if (st.route && hs && ts && hs !== ts && okEnd(hs) && okEnd(ts)) {
       let A = null, B = null;
       if (hs !== 'sol') { const from = sq(helio(hs, date)); A = V(from[0], from[1] + depth(from[0], from[2]), from[2]); }
       if (ts !== 'sol') { const to = sq(helio(ts, date + st.days * 864e5)); B = V(to[0], to[1] + depth(to[0], to[2]), to[2]); }
@@ -386,7 +386,8 @@ export function createMap3D(G, R) {
     G.renderWith(scene, cam);
     for (const l of labels) {
       const v = l.p.clone().project(cam); const x = (v.x + 1) / 2 * cw, y = (1 - v.y) / 2 * ch;
-      const on = v.z < 1 && x > -60 && x < cw + 60 && y > -20 && y < ch + 20 && !(l.near && cam.position.distanceTo(l.p) > l.near);
+      const av = view.avoid, under = av && x > av[0] && x < av[2] && y > av[1] && y < av[3] + 24;   // never over the card
+      const on = v.z < 1 && x > -60 && x < cw + 60 && y > -20 && y < ch + 20 && !under && !(l.near && cam.position.distanceTo(l.p) > l.near);
       l.el.style.display = on ? '' : 'none'; if (on) l.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
     }
   }
