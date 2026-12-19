@@ -1,0 +1,3559 @@
+import { BODIES, ORDER, REGIONS, ROCKS, TYPE_ORDER, WORLD, WORLD_GROUPS, WORLD_GROUPS2, UPG, SYSTEMS, MESSAGES, STREAMS, STREAM_OF, VOL2, MODULES, MOD_GROW, MILES } from './data.js';
+import { drive, profile, lyBetween, stateAt, distAt, starXYZ, fYear, fYears, fLy, AGE_MAX, kelvin } from './stars.js';
+import { brightStars, N_BRIGHT, EXTRA, skyOfGal, skyOfEq } from './catalog.js';
+import { FAMILIES, SPECIMENS, TIERS, BONUS, REG_NAMES, SPEC_INK, inRegion, drawSpec, specSprite } from './specimens.js';
+import { plan, playSeconds, sysOf, helioA, dryMass, deltaVMax } from './orbits.js';
+import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
+import * as F from './fg.js';
+import { create3D, MODELS, MODEL_IDS } from './w3d.js';
+import { createMap3D } from './map3d.js';
+import { MINES, MINE_HOW } from './mines.js';
+import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
+
+{
+const $ = id => document.getElementById(id);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => t * t * (3 - 2 * t);
+const sstep = (a, b, x) => ease(Math.min(1, Math.max(0, (x - a) / (b - a))));
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+const rnd = Math.random;
+const nm = id => (BODIES[id].the ? 'the ' : '') + BODIES[id].name;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad2 = n => String(n).padStart(2, '0');
+const KEY = 'heliopausa-v1';
+const COSTK = { metal: 1, rare: 1, ice: 1 };
+
+// ---------- formatting (en-GB) ----------
+const nf = (x, d = 1) => (Math.abs(x) < 1e-9 ? 0 : x).toLocaleString('en-GB', { maximumFractionDigits: d });
+// big tonnages: kilotonnes, megatonnes and up (a megatonne is a million tonnes)
+const PFX = ['kt', 'Mt', 'Gt', 'Tt', 'Pt', 'Et', 'Zt', 'Yt'];
+const fBig = x => { if (Math.abs(x) < 1e4) return nf(x, Math.abs(x) < 10 ? 1 : 0) + ' t'; let i = Math.min(PFX.length, Math.floor(Math.log10(Math.abs(x)) / 3)); const v = x / Math.pow(1000, i); return nf(v, v < 10 ? 2 : v < 100 ? 1 : 0) + ' ' + PFX[i - 1]; };
+const fT = x => fBig(x);
+const fRate = x => (x < 10 ? nf(x, x < 1 ? 2 : 1) + ' t' : fBig(x)) + '/s';
+const fKg = x => nf(x, x < 1 ? 2 : x < 100 ? 1 : 0) + ' kg';
+const fKm = km => km >= 1e9 ? nf(km / 1e9, 1) + ' billion km' : km >= 1e6 ? nf(km / 1e6, km >= 1e8 ? 0 : 1) + ' million km' : nf(Math.round(km / 100) * 100, 0) + ' km';
+const fDays = d => d < 2 ? nf(d * 24, 0) + ' hours' : d < 730 ? nf(d, 0) + ' days' : nf(d / 365.25, 1) + ' years';
+const fLight = au => { const m = au * 8.317; return m < 90 ? nf(m, 1) + ' min' : nf(m / 60, 1) + ' h'; };
+const fAU = au => nf(au, au < 10 ? 2 : 0) + ' AU';
+const fDate = ms => new Date(ms).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }).replace('.', '');
+const fWait = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min'; };
+const plur = (n, w) => nf(n, 0) + ' ' + w + (Math.round(n) === 1 ? '' : 's');
+const cost = c => ({ metal: (c.metal || 0) * COSTK.metal, rare: (c.rare || 0) * COSTK.rare, ice: (c.ice || 0) * COSTK.ice });
+
+// ---------- state ----------
+const fresh = () => ({
+  v: 4, loc: 'terra', trip: null,
+  res: { prop: 30, ice: 0, metal: 3, rare: 0 },
+  lv: { eng: 1, tank: 1, shield: 1, grab: 1 },
+  age: 32, ship: 'KESTREL', model: null, named: false, mission: 1,
+  msg: { got: [], sent: {} },
+  visited: ['terra'], days: 0, born: Date.now(), t: Date.now(),
+  sound: true, music: true, vibe: true, radio: { st: 0, tr: [0, 0], vol: 0.8 }, hints: {}, caught: 0, seen: {}, tc: {}, th: {}, spec: {}, skyOff: 0.6, started: false,
+  fit: { xp: 0, today: 0, day: 0, t: 0, mode: 'run' }, jetsAt: 0,
+  // prospecting: for each world, the sites found (f) and the loads being dug (j)
+  mine: {}, defl: 0, hits: 0, mined: 0,
+  // Volume II: ex = days that passed on Earth beyond the ship's own (time dilation); ly = light-years travelled
+  vol2: false, ex: 0, ly: 0,
+  // the machines on board (count of each), everything ever produced, the legacy bonus (%) and the outposts left behind
+  mods: {}, life: 0, legacy: 0, outposts: [], gfx: 'auto',
+  // seconds played with the game open: this mission, and all missions together
+  played: 0, playedAll: 0
+});
+let S = fresh();
+// Older saves had 8 levels per system and a crew to keep alive: map them onto the new 20 levels
+const MIG = {
+  eng: { 1: 1, 2: 2, 3: 8, 4: 9, 5: 11, 6: 12, 7: 14, 8: 15 },
+  tank: { 1: 1, 2: 3, 3: 5, 4: 7, 5: 9, 6: 11, 7: 13, 8: 15 },
+  grab: { 1: 1, 2: 2, 3: 4, 4: 6, 5: 7, 6: 9, 7: 11, 8: 17 }
+};
+function load(d) {
+  let s = d && d.S;
+  if (!s) { try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { s = null; } }
+  if (!s || ![1, 2, 3, 4].includes(s.v)) return fresh();
+  const f = fresh();
+  const o = { ...f, ...s, res: { ...f.res, ...s.res }, lv: { ...f.lv, ...s.lv },
+    msg: s.msg ? { got: s.msg.got || [], sent: s.msg.sent || {} } : f.msg, hints: s.hints || {}, seen: s.seen || {}, tc: s.tc || {}, th: s.th || {}, spec: s.spec || {}, fit: { ...f.fit, ...(s.fit || {}) }, mine: s.mine || {} };
+  if (s.v === 1) MESSAGES.forEach(m => { if (m.on === 'start' || (m.on !== 'trip' && o.visited.includes(m.on))) o.msg.sent[m.id] = 1; });
+  if (s.v < 3) {
+    const L = s.lv || {};
+    o.lv = { eng: MIG.eng[L.eng] || 1, tank: MIG.tank[L.tank] || 1, shield: clamp(2 * (L.shield || 1) - 1, 1, 17), grab: MIG.grab[L.grab] || 1 };
+    o.res = { prop: s.res.prop || 0, ice: s.res.ice || 0, metal: s.res.metal || 0, rare: s.res.rare || 0 };
+    for (const k of ['crew', 'ration', 'lost', 'food']) delete o[k];
+    o.age = 32; o.ship = 'KESTREL'; o.named = true; o.mission = 1; o.v = 3;
+    if (o.trip) delete o.trip.w;
+  }
+  o.res.prop = Math.min(o.res.prop, UPG.tank.lv[o.lv.tank - 1].cap);
+  if (o.visited.includes('heliopausa')) o.vol2 = true;
+  // before the modules: what you had counts as made, and a legacy for every world already visited
+  if (o.v < 4) { o.mods = {}; o.life = o.res.metal || 0; o.legacy = Math.max(0, (o.visited.length - 1) * 5); o.outposts = []; o.v = 4; }
+  o.mods = { ...(s.mods || o.mods || {}) }; o.outposts = s.outposts || o.outposts || [];
+  return o;
+}
+function save(force) { S.t = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } cloudPush(force === true || (force && force.type === 'pagehide')); }
+
+// ---------- the save in your account (the artifact's database) ----------
+// Safari can clear a page's local storage, and each device keeps its own; the copy in your account fixes both.
+// The local copy stays as the fast one. When the game opens, the newer of the two (by the time it was saved) wins.
+// Nothing is written to the account until it has answered once: a slow or cached answer never counts as "nothing saved".
+const cloud = { doc: null, ready: false, done: false, sent: '', busy: false, again: false, last: -1e9, T0: 0 };
+function cloudPush(force) {
+  if (!cloud.ready || !cloud.doc) return;
+  if (!force && performance.now() - cloud.last < 20000) return;
+  if (cloud.busy) { cloud.again = true; return; }
+  const js = JSON.stringify(S); if (js === cloud.sent) return;
+  cloud.busy = true; cloud.last = performance.now();
+  Promise.resolve().then(() => cloud.doc.set({ s: js, t: S.t || Date.now(), v: S.v || 4 }))
+    .then(() => { cloud.sent = js; }, e => console.warn('save to account', e))
+    .finally(() => { cloud.busy = false; if (cloud.again) { cloud.again = false; cloudPush(true); } });
+}
+function cloudSave(snap) {
+  let cs = null;
+  try { const d = snap.data(); cs = d && typeof d.s === 'string' ? JSON.parse(d.s) : null; } catch (e) { cs = null; }
+  return cs && [1, 2, 3, 4].includes(cs.v) ? cs : null;
+}
+function cloudTake(cs) {
+  if (!cs || (cs.t || 0) <= cloud.T0 + 1000) return false;
+  cloud.T0 = cs.t;
+  if (!S.started && $('setup').hidden) { boot({ S: cs }); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } return false; }
+  // the game was already open: ask before replacing this journey
+  const when = new Date(cs.t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  ask({ kick: 'A newer save', html: `Your account has a newer save, from ${esc(when)}: ${esc(cs.ship || 'your ship')}, ${cs.trip ? 'en route to ' + esc(nm(cs.trip.to)) : 'orbiting ' + esc(nm(cs.loc))}. Load it? This journey would be replaced.`,
+    yes: 'Load it', no: 'Keep this one',
+    go: () => { resetRun(); boot({ S: cs }); syncMods(); $('intro').hidden = false; $('intro').classList.remove('out'); $('ui').classList.add('off'); cloud.ready = true; save(true); },
+    nogo: () => { cloud.ready = true; save(true); } });
+  return true;   // the account waits for the answer
+}
+async function cloudInit() {
+  const C = window.claude;
+  const timer = setTimeout(() => { cloud.done = true; }, 10000);   // never hold the start button for longer
+  try {
+    if (!C || typeof C.use !== 'function') throw 0;
+    const [db, user] = await Promise.all([C.use('db'), C.use('user')]);
+    if (!db || !user) throw 0;
+    const id = await user.id(); if (!id) throw 0;
+    cloud.doc = db.doc('data/users/' + id + '/save');
+    let off = null, stop = false;
+    off = cloud.doc.onSnapshot(snap => {
+      if (stop) return;
+      // a copy from the browser's cache may be used before the game starts, never to decide that nothing is saved
+      if (snap.metadata && snap.metadata.fromCache) { if (snap.exists && !S.started && $('setup').hidden) cloudTake(cloudSave(snap)); return; }
+      stop = true; cloud.done = true; clearTimeout(timer);
+      setTimeout(() => { if (off) off(); }, 0);
+      const cs = snap.exists ? cloudSave(snap) : null;
+      // another question on screen: wait for it to close before asking ours
+      const settle = () => { if (!$('confirm').hidden) { setTimeout(settle, 1000); return; } if (!cloudTake(cs)) { cloud.ready = true; cloudPush(true); } };
+      settle();
+    }, e => { console.warn('account save', e); cloud.done = true; clearTimeout(timer); });
+  } catch (e) { cloud.done = true; clearTimeout(timer); }
+}
+window.claude?.hot?.snapshot?.(() => ({ S }));
+
+// ---------- vibration (Android browsers; iPhone and iPad browsers don't allow it) ----------
+const canVibe = typeof navigator !== 'undefined' && 'vibrate' in navigator;
+const buzz = p => { if (S.vibe && canVibe && S.started) { try { navigator.vibrate(p); } catch (e) { } } };
+const HAPT = { stream: [20, 60, 20, 60, 20], shoot: 8, grab: [12, 40, 22], upgrade: [20, 50, 20, 50, 45], depart: [40, 40, 80, 40, 180], arrive: [30, 90, 30, 90, 70], alarm: [220, 120, 220], msg: [15, 70, 15], open: 14 };
+const play = (k, quiet) => { sfx[k](); if (!quiet && HAPT[k]) buzz(HAPT[k]); };
+
+// ---------- scene: sky and planets (gl), the ship and the rocks in 3D (g3), 2D marks over them (fg) ----------
+const glc = $('gl'), fgc = $('fg'), g3c = $('g3');
+let R = null, G = null;
+try { R = createGL(glc); } catch (e) { console.error(e); }
+try { G = create3D(g3c); } catch (e) { console.error(e); }
+// the 3D chart: the Sun's worlds on their real orbits, the nearby stars and the Milky Way (?map3d=0 turns it off, 2 shows gravity wells)
+const MAP_Q = new URLSearchParams(location.search).get('map3d'), MAP3D = MAP_Q == null ? 1 : +MAP_Q;
+let MAP = null;
+if (MAP3D && G && R) { try { MAP = createMap3D(G, R); } catch (e) { console.error(e); MAP = null; } }
+if (MAP) { const ml = document.createElement('div'); ml.id = 'mapLab'; document.body.appendChild(ml); MAP.mount(ml);
+  const bar = document.createElement('div'); bar.id = 'mapBar';
+  bar.innerHTML = '<button data-s="sun">Solar System</button><button data-s="stars">Nearby stars</button><button data-s="gal">Milky Way</button><span>Drag to turn · pinch to zoom · tap a world</span>';
+  document.body.appendChild(bar);
+  bar.querySelectorAll('button').forEach(b => b.onclick = () => { MAP.view.scale = b.dataset.s; buzz(8); mapBuild(); }); }
+function mapState() {
+  const c = sel && !BODIES[sel].v2 ? check(sel) : null, o = c && c.opts[0];
+  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, here: S.trip ? null : S.loc, sel, days: o ? o.days : 0,
+    arrTxt: o ? fDate(S.born + (S.days + o.days) * 864e5) + ' · ' + fDays(o.days) : '' };
+}
+// where the chart's camera starts at each scale, and how near or far it can go
+const MAPV = {
+  sun: { az: -2.05, el: 0.6, dist: 25, t: [0.5, 0, 1.5], min: 3, max: 60 },
+  stars: { az: -1.2, el: 0.5, dist: 34, t: [0, 0, 0], min: 6, max: 110 },
+  gal: { az: -0.9, el: 0.8, dist: 56, t: [-1, 0, 1], min: 10, max: 150 }
+};
+function mapBuild() {
+  if (!MAP) return; MAP.view.style = MAP3D;
+  const v = MAP.view;
+  if (v.was !== v.scale) { const d = MAPV[v.scale]; Object.assign(v, { az: d.az, el: d.el, dist: d.dist * mapK(), was: v.scale }); v.target.set(...d.t); }
+  MAP.build(mapState());
+  document.querySelectorAll('#mapBar button').forEach(b => b.classList.toggle('on', b.dataset.s === MAP.view.scale));
+}
+// graphics: 'auto' starts cinematic and steps down by itself on a slow device (the level it settles on is remembered);
+// a ?gfx= in the address forces one level, for tests
+const GFX_Q = new URLSearchParams(location.search).get('gfx'), GFX_NAMES = ['Simple', 'Light', 'Detail', 'Cinematic'];
+const gfxAuto = () => GFX_Q == null && (S.gfx == null || S.gfx === 'auto');
+function gfxLevel() {
+  if (GFX_Q != null) return +GFX_Q;
+  if (!gfxAuto()) return +S.gfx;
+  const v = +(localStorage.getItem('si-gfx-auto') ?? 3); return isNaN(v) ? 3 : v;
+}
+function applyGfx() { if (G && G.setGfx) G.setGfx(gfxLevel()); }
+F.initFG(fgc);
+let W = 1, H = 1, DPR = 1, Q = 1, qMax = 2, t = 0;
+let ship = null; // the 3D ship's measurements: harpoon tips, engines, labelled points, bounding box (metres)
+let rocks = [], dust = [], tethers = [], parts = [];
+let spawnT = 1, autoT = 4;
+let L = norm([-0.8, 0.45, 0.3]);
+let fx = { shake: 0, flash: 0 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
+const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, tab: 'mods', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
+
+function resize() {
+  W = innerWidth; H = innerHeight;
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  Q = Math.min(DPR, qMax);
+  if (R) R.resize(Math.round(W * Q), Math.round(H * Q), Q);
+  if (G) G.resize(W, H, Math.min(Q, 1.5));
+  F.resizeFG(W, H, DPR);
+  homeAngle();
+  dust = Array.from({ length: Math.round(clamp(W * H / 9000, 40, 110)) }, () => newDust(true));
+  if (hang.open) requestAnimationFrame(layoutHangar);
+  if (!$('viewer').hidden) Object.assign(view, { x: W / 2 + (mineOn() && wide() ? 70 : 0), y: H * (mineOn() && !wide() ? 0.36 : 0.5), R: fitR(view.id, W, H) });
+  else if (!$('cat').hidden) requestAnimationFrame(renderCat);
+}
+const uiScale = () => clamp(Math.min(W, H) / 430, 0.72, 1.35);
+const rockScale = () => clamp(Math.min(W, H) / 500, 0.85, 1.3);
+const wide = () => W > 760 && W > H;
+
+// ---------- composition ----------
+// Orbit view: the body fills the lower half; the parent planet appears in the sky (true angular size)
+const VIEW = {
+  terra: { tx: 0.7, a0: 1.75 }, lua: { tx: 0.45, a0: 1.57 }, venus: { tx: 0.4, a0: 0 }, marte: { tx: 0.95, a0: 0.35 },
+  mercurio: { tx: 0.5, a0: -1.4 }, ceres: { tx: 0.6, a0: -0.54 }, jupiter: { tx: 1.15, a0: 0.52 }, io: { tx: 1.05, a0: 3.4 },
+  europa: { tx: 0.9, a0: 3.1 }, ganimedes: { tx: 0.45, a0: -0.96 }, calisto: { tx: 0.7, a0: 0.59 }, saturno: { tx: -0.42, a0: 1, hero: 1 },
+  tita: { tx: 0.5, a0: 0 }, encelado: { tx: 1.75, a0: 0.3 }, urano: { tx: 0.45, a0: 0.7 }, miranda: { tx: 1.35, a0: 1.2 },
+  neptuno: { tx: 1.15, a0: 2.27 }, tritao: { tx: 1.25, a0: 0.4 }, plutao: { tx: 0.55, a0: 4.66 },
+  proxb: { tx: 0.35, a0: 0 }, barnb: { tx: 0.5, a0: 0.8 }, epserib: { tx: 1.1, a0: 0.4 }, tauf: { tx: 0.7, a0: 1.2 }, trap1e: { tx: 0.35, a0: 0 }
+};
+const LIGHT = {
+  terra: [-0.85, 0.42, 0.28], saturno: [-0.6, 0.42, 0.62], urano: [-0.55, 0.45, 0.55], jupiter: [-0.75, 0.42, 0.45],
+  lua: [-0.7, 0.5, 0.45], encelado: [-0.6, 0.45, 0.5], plutao: [-0.7, 0.45, 0.5]
+};
+const orbitLight = id => norm(LIGHT[id] || [-0.72, 0.42, 0.55]);
+
+function comp() {
+  const bigR = Math.max(W * 0.62, H * 0.58);
+  return {
+    ship: [W * 0.5, H * (W < H ? 0.44 : 0.47)],
+    orbit: { x: W * 0.64, y: H * 0.55 + bigR, R: bigR },
+    far: { x: W * 0.84, y: H * 0.3 },
+    gone: { x: -W * 0.25, y: H * 0.22 }
+  };
+}
+// a moon's planet hangs beyond it, a little up and to the side, at its true size in the sky
+function parentPose(mid, n, r) {
+  const m = BODIES[mid], P = BODIES[m.parent];
+  const ang = Math.asin(Math.min(0.9, P.R / m.r));
+  const M = Math.max(W, H), R = clamp(ang * M * 0.95, 7, M * 0.32);
+  const k = r + R * 0.35;
+  return { x: n.x + k * 0.55, y: n.y - k * 0.85, R, tx: -0.25, roll: null };
+}
+function orbitPoses(id) {
+  const b = BODIES[id], c = comp(), out = [];
+  if (!LOOK[id]) return out;
+  const n = noseAt(), r = VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (b.kind === 'moon' ? 0.3 : 0.36);
+  if (b.kind === 'moon') out.push({ id: b.parent, ...parentPose(id, n, r), z: 0 });
+  out.push({ id, x: n.x, y: n.y, R: r, z: 1, tx: VIEW[id].tx, roll: 0.15 * (b.tilt || 0) * Math.PI / 180 });
+  return out;
+}
+const tripP = () => S.trip ? clamp((Date.now() - S.trip.t0) / S.trip.dur, 0, 1) : 0;
+function poses() {
+  if (!S.trip) return orbitPoses(S.loc);
+  const p = tripP(), c = comp();
+  const A = orbitPoses(S.trip.from), B = orbitPoses(S.trip.to), out = [];
+  // between the stars a planet is far too small to see: the one left behind goes within seconds, the next one shows only at the end
+  const st = !!S.trip.star, durS = S.trip.dur / 1000;
+  const pGone = st ? Math.min(0.24, 20 / durS) : 0.24, pShow = st ? Math.max(0.9, 1 - 25 / durS) : 0.08;
+  const lgR = (a, b, s) => Math.exp(lerp(Math.log(a), Math.log(b), s));
+  for (const a of A) {
+    const b = B.find(o => o.id === a.id);
+    if (b) { const s = ease(p); out.push({ id: a.id, x: lerp(a.x, b.x, s), y: lerp(a.y, b.y, s), R: lgR(a.R, b.R, s), z: b.z, tx: lerp(a.tx, b.tx, s), roll: b.roll }); continue; }
+    const q = 1 - ease(Math.min(1, p / pGone));
+    if (q > 0.001) out.push({ id: a.id, x: lerp(c.gone.x, a.x, q), y: lerp(c.gone.y, a.y, Math.pow(q, 0.5)), R: lgR(3, a.R, q * q), z: a.z, tx: lerp(-0.2, a.tx, q), roll: a.roll });
+  }
+  for (const b of B) {
+    if (A.find(o => o.id === b.id)) continue;
+    if (st && p < pShow) continue;
+    const q = Math.pow(clamp((p - pShow) / (1 - pShow), 0, 1), 2.3);
+    // the destination grows straight ahead, on the ship's course
+    const far = noseAt();
+    out.push({ id: b.id, x: lerp(far.x, b.x, q), y: lerp(far.y, b.y, q), R: lgR(b.z === 0 ? 1.2 : 1.6, b.R, q), z: b.z, tx: lerp(-0.2, b.tx, q), roll: b.roll });
+  }
+  return out.sort((a, b) => a.z - b.z);
+}
+function targetLight() {
+  if (!S.trip) return orbitLight(S.loc);
+  const { from, to } = S.trip;
+  if (S.trip.star) return orbitLight(to);
+  if (to === 'heliopausa') return norm([-0.8, 0.3, 0.5]);
+  if (sysOf(from) === sysOf(to)) return orbitLight(to);
+  const p = tripP();
+  const base = helioA(to) >= helioA(from) ? [-0.78, 0.33, 0.5] : [0.78, 0.33, 0.5];
+  return p > 0.85 ? norm(base.map((x, i) => lerp(x, orbitLight(to)[i], (p - 0.85) / 0.15))) : norm(base);
+}
+const auOf = id => id === 'heliopausa' ? 121 : BODIES[id].v2 ? lightOf(id).au : helioA(id);
+const auAt = p => Math.exp(lerp(Math.log(auOf(S.trip.from)), Math.log(auOf(S.trip.to)), p));
+const sunAU = () => (S.trip && S.trip.star) || (!S.trip && isV2(S.loc)) ? sunNow().au : S.trip ? auAt(tripP()) : auOf(S.loc);
+
+// ---------- Volume II: other stars ----------
+const isV2 = id => !!(BODIES[id] && BODIES[id].v2);
+const inV2 = () => S.trip ? !!S.trip.star : isV2(S.loc) || S.loc === 'heliopausa';
+const starLum = st => st.rs * st.rs * Math.pow(st.teff / 5772, 4);
+const SOL = { teff: 5772, rs: 1, a: 121 };
+// a star seen from where you are: its light as if it were the Sun at some distance (au), its size in the sky (radians) and colour
+function lightOf(id) {
+  const b = BODIES[id];
+  if (!b.v2) { const au = id === 'heliopausa' ? 121 : helioA(id); return { au, disk: 0.00465 / au, col: null }; }
+  if (b.deep) return { au: 1e6, disk: 0, col: null, none: 1 };
+  const st = b.star;
+  return { au: st.a / Math.sqrt(starLum(st)), disk: 0.00465 * st.rs / st.a, col: kelvin(st.teff) };
+}
+function sunNow() {
+  if (!S.trip) return lightOf(S.loc);
+  if (!S.trip.star) { const au = auAt(tripP()); return { au, disk: 0.00465 / au, col: null }; }
+  // between the stars: whichever star is brighter, the one left behind or the one ahead
+  const tr = S.trip, f = tripF(), dAU = tr.pr.d * 63241;
+  const end = (id, x) => {
+    const b = BODIES[id], st = b.v2 ? b.star : SOL; if (!st) return null;
+    const r = Math.max(st.a, x * dAU);
+    return { au: r / Math.sqrt(starLum(st)), disk: 0.00465 * st.rs / r, col: b.v2 ? kelvin(st.teff) : null };
+  };
+  const A = end(tr.from, f), B = end(tr.to, 1 - f);
+  return A && (!B || A.au < B.au) ? A : B || { au: 1e6, disk: 0, col: null, none: 1 };
+}
+// the light on the planets: warmer around red dwarfs (only partly: the eye adapts)
+const tintOf = c => c ? c.map(x => lerp(1, x, 0.55)) : null;
+// Earth's clock runs on while the ship's runs slow
+const earthDays = () => S.days + (S.ex || 0) + (S.trip ? (S.trip.star ? stateAt(S.trip.pr, tripP()).e * 365.25 : tripP() * S.trip.days) : 0);
+const earthYear = (extra = 0) => fYear(S.born, earthDays() + extra);
+const betaNow = () => S.trip && S.trip.star ? stateAt(S.trip.pr, tripP()).b : 0;
+const v2No = id => 'No. ' + pad2(21 + VOL2.indexOf(id));
+// the Galactic centre (1) or the space between galaxies (2) on the sky, and how much of it shows (g)
+function deepNow() {
+  const k = id => (BODIES[id] && BODIES[id].deep) || 0;
+  if (!S.trip) return { kind: k(S.loc), g: k(S.loc) ? 1 : 0 };
+  if (!S.trip.star) return { kind: 0, g: 0 };
+  const p = tripP(), a = k(S.trip.from), b = k(S.trip.to);
+  if (b && p > 0.5) return { kind: b, g: sstep(0.86, 1, p) };
+  if (a) return { kind: a, g: 1 - sstep(0, 0.14, p) };
+  return { kind: 0, g: 0 };
+}
+function region() {
+  if (!S.trip) return BODIES[S.loc].local;
+  const { from, to } = S.trip;
+  // between the stars: the systems at either end, and almost nothing in between
+  if (S.trip.star) { const p = tripP(); return p < 0.05 ? BODIES[from].local : p > 0.95 ? BODIES[to].local : 'cruise'; }
+  if (to === 'heliopausa' || from === 'heliopausa') return 'interstellar';
+  if (sysOf(from) === sysOf(to)) return BODIES[to].local;
+  const a1 = helioA(from), a2 = helioA(to), lo = Math.min(a1, a2), hi = Math.max(a1, a2);
+  if (hi < 1.05 && lo > 0.95) return 'cislunar';
+  if (hi >= 35) return 'kuiper';
+  if (lo < 3.3 && hi > 2.0) return 'belt';
+  if (hi <= 1.6) return 'inner';
+  return 'outer';
+}
+// Music: warm near the Sun, darker among the giants, sparse beyond Neptune
+function moodNow() { const au = sunAU(); return au > 25 ? 'deep' : au > 2.6 ? 'outer' : 'home'; }
+const missionDay = () => S.days + (S.trip ? tripP() * S.trip.days : 0);
+const ageNow = () => S.age + missionDay() / 365.25;
+
+// ---------- 3D: metres, the ship at the origin with its nose along +x and +y up ----------
+const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vsc = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vlen = a => Math.hypot(a[0], a[1], a[2]);
+const vnorm = a => { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+// the camera circles the ship: drag to turn it, pinch or scroll to move in and out
+// the first angle looks over the ship's shoulder, far enough behind it that its course, and the planet ahead, is on screen
+let AZ0 = -1.07; const EL0 = 0.1, HAZ = 0.58, HEL = 0.24;
+// the hangar looks at the ship from the side for its systems, and from behind and above for the truss of modules
+const hAz = () => (hang.tab === 'mods' && G && G.modBox && G.modBox() ? -1.05 : HAZ), hEl = () => (hang.tab === 'mods' && G && G.modBox && G.modBox() ? 0.42 : HEL);
+// the camera starts as far out as it goes: the ship small against the world. Further out than this it would vanish
+const DK0 = 3;
+const cam3 = { az: AZ0, el: EL0, dk: DK0, taz: AZ0, tel: EL0, tdk: DK0, idle: 0 };
+const d0 = () => ship ? 12 + 1.3 * ship.len : 25;
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+// two unit vectors at right angles to u
+const perp2 = u => { const a = vnorm(vcross(u, Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])); return [a, vcross(u, a)]; };
+const shipT = () => ship ? ship.box[0].map((a, i) => (a + ship.box[1][i]) / 2) : [0, 0, 0];
+// the camera's axes in the world: rows x (right), y (up), z (back towards the camera)
+function camBasis(az, el) {
+  const z = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)], x = [Math.cos(az), 0, -Math.sin(az)];
+  return [x, [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]], z];
+}
+let Q0 = camBasis(AZ0, EL0);
+// how far the course sits to the side of the ship on screen sets the angle: tan = focal / offset
+function homeAngle() {
+  const was = AZ0, dx = (W < H ? 0.2 : 0.25) * W;
+  AZ0 = -Math.atan(focal() / (dx * Math.cos(EL0))); Q0 = camBasis(AZ0, EL0);
+  if (typeof cam3 !== 'undefined' && Math.abs(cam3.az - was) < 1e-6 && Math.abs(cam3.taz - was) < 1e-6) cam3.az = cam3.taz = AZ0;
+}
+// the ship's course (+x in the world), on the screen of the first angle: the planets sit straight ahead on it
+// the chart is centred in the space the panel leaves free: to its left on a wide screen, above it on a phone
+function mapFit() {
+  const r = $('sheetMap').getBoundingClientRect(), wide = r.left > W * 0.3;
+  const top = wide ? (parseFloat(getComputedStyle(document.body).getPropertyValue('--gt')) || 12) + 46 : $('mapBar').getBoundingClientRect().bottom + 6;
+  const x1 = wide ? r.left : W, y1 = wide ? H : Math.max(top + 80, r.top);
+  MAP.view.offX = W / 2 - x1 / 2; MAP.view.offY = H / 2 - (top + y1) / 2;
+}
+// ---------- the look: photographic light with a touch of film halation (?art=0..3 still picks the older looks, for tests) ----------
+const ART_Q = new URLSearchParams(location.search).get('art'), ART = ART_Q == null ? 3 : +ART_Q;
+const ARTP = {
+  0: { mode: 0, spk: 0, spkS: 1, bloomK: 0, thr: 0.55 },
+  1: { mode: 1, spk: 1, spkS: 4, bloomK: 0.75, thr: 0.4, relief: 0.9 },
+  2: { mode: 2, spk: 3, spkS: 2.2, bloomK: 1.0, thr: 0.38, relief: 0.45 },
+  3: { mode: 3, spk: 2, spkS: 4.5, bloomK: 0.6, thr: 0.5, relief: 1.0, halo: 0.45 }
+};
+window.__artO = window.__artO || {};
+function artFrame(still) {
+  const P = Object.assign({}, ARTP[ART] || ARTP[3]);
+  const lv = gfxLevel();
+  if (lv < 2) { P.bloomK = 0; P.halo = 0; P.spk = 0; P.relief = (P.relief || 0) * 0.5; }   // the slow levels skip the glow passes
+  let zoom = 0;
+  const nz = noseAt();
+  // the light tunnel on star trips (an artistic touch, Settings can turn it off)
+  if (!still && S.trip && S.trip.star && ART > 0 && S.tunnel !== false) zoom = clamp(betaNow() * 0.5, 0, 0.45);
+  Object.assign(P, { zoom, spin: 0, apex: [nz.x, nz.y], pivot: [W * 0.12, -H * 0.9], t: (t * 37) % 100 }, window.__artO);
+  if (R && R.setArt) R.setArt(P);
+  if (G && G.setArt) G.setArt(P.mode, P.t);
+}
+function noseAt() {
+  const c = comp().ship, f = focal(), d = M3.mv(Q0, [1, 0, 0]);
+  return { x: c[0] + f * d[0] / -d[2], y: c[1] - f * d[1] / -d[2] };
+}
+const CV = { pos: [0, 0, 25], rows: Q0, f: 1, cx: 0, cy: 0, rel: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] };
+function viewAt(az, el, dist, cx, cy, T = shipT()) {
+  const rows = camBasis(az, el), z = rows[2];
+  return { pos: [T[0] + z[0] * dist, T[1] + z[1] * dist, T[2] + z[2] * dist], rows, f: focal(), cx, cy };
+}
+// a point in the world -> [x, y] on screen and its depth in front of the camera (NaN behind it)
+function project(v, p) {
+  const d = [p[0] - v.pos[0], p[1] - v.pos[1], p[2] - v.pos[2]], r = v.rows;
+  const z = -vdot(r[2], d);
+  if (z < 0.05) return [NaN, NaN, z];
+  return [v.cx + v.f * vdot(r[0], d) / z, v.cy - v.f * vdot(r[1], d) / z, z];
+}
+const proj = p => project(CV, p);
+// the direction in the world under a point on the screen
+function rayDir(x, y, v = CV) { const r = v.rows, a = (x - v.cx) / v.f, b = -(y - v.cy) / v.f; return vnorm([0, 1, 2].map(i => r[0][i] * a + r[1][i] * b - r[2][i])); }
+function camStep(dt) {
+  cam3.idle += dt;
+  const k = 1 - Math.exp(-dt * 2.4);
+  cam3.az += (cam3.taz - cam3.az) * k; cam3.el += (cam3.tel - cam3.el) * k; cam3.dk += (cam3.tdk - cam3.dk) * k;
+  const e = ease(hang.z), c = comp().ship;
+  const az = cam3.az + wrapPi(hAz() + hang.daz - cam3.az) * e, el = lerp(cam3.el, hEl() + hang.del, e), dist = lerp(d0() * cam3.dk, hang.dist * hang.dk, e);
+  const T = shipT(); if (fx.shake > 0) for (let i = 0; i < 3; i++) T[i] += (rnd() - 0.5) * fx.shake * 0.3;
+  Object.assign(CV, viewAt(az, el, dist, lerp(c[0], hang.pc[0], e), lerp(c[1], hang.pc[1], e), T));
+  CV.rel = M3.mul(CV.rows, M3.tr(Q0));
+}
+// the camera has no home: it stays where you leave it. A new mission starts at the first angle; R or a double tap
+// only bring the zoom back
+function recentre(now, full) {
+  if (full) { cam3.taz = cam3.az + wrapPi(AZ0 - cam3.az); cam3.tel = EL0; }
+  cam3.tdk = DK0;
+  if (now) { cam3.az = cam3.taz; cam3.el = cam3.tel; cam3.dk = DK0; }
+}
+function orbitBy(dx, dy) {
+  lastAct = t;
+  const k = 0.0065; cam3.idle = 0;
+  if (hang.open) { hang.daz -= dx * k; hang.del = clamp(hang.del + dy * k, -1.2 - hEl(), 1.25 - hEl()); return; }
+  cam3.az -= dx * k; cam3.taz = cam3.az;
+  cam3.el = cam3.tel = clamp(cam3.el + dy * k, -1.2, 1.25);
+}
+function zoomCam(f) {
+  cam3.idle = 0;
+  if (hang.open) { hang.dk = clamp(hang.dk * f, 0.5, 2.5); return; }
+  const lo = ship ? (ship.rad + 3) / d0() : 0.4;
+  cam3.dk = cam3.tdk = clamp(cam3.dk * f, lo, DK0);
+}
+
+// ---------- objects ----------
+// fine grit around the ship: specks when you are still, streaks while you travel
+const dustV = () => [-(S.trip ? 1.1 : 0.05) * d0(), 0, 0];
+function newDust(init) {
+  const D = d0(), T = shipT();
+  return { p: [T[0] + (init ? rnd() * 2 - 1 : 1) * 2.6 * D, T[1] + (rnd() * 2 - 1) * 1.3 * D, T[2] + (rnd() * 2 - 1.3) * 2 * D], a: 0.12 + rnd() * 0.4 };
+}
+function pick(mix) {
+  let r = rnd(), last = null;
+  for (const k in mix) { last = k; if ((r -= mix[k]) < 0) return k; }
+  return last;
+}
+// rare specimens: a few in every thousand objects, only in their own regions
+const BASE = ['S', 'M', 'C', 'C', 'comet', 'S', 'S', 'D', 'V', 'S'];
+function pickSpec(reg) {
+  reg = (REGIONS[reg] && REGIONS[reg].like) || reg;
+  const force = !S.hints.rare1 && S.trip && S.caught >= 4;
+  const x = rnd(), oL = 1 / TIERS.L.odds, oV = oL + 1 / TIERS.V.odds, oR = oV + 1 / TIERS.R.odds;
+  const tier = x < oL ? 'L' : x < oV ? 'V' : x < oR ? 'R' : null;
+  if (!tier && !force) return null;
+  for (const tr of tier ? [tier] : ['R', 'V', 'L']) {
+    const list = SPECIMENS.filter(p => p.tier === tr && inRegion(p, reg) && (!force || p.how === 'C'));
+    if (!list.length) continue;
+    // ones you have not found yet come up twice as often
+    let w = rnd() * list.reduce((a, p) => a + (S.spec[p.n] ? 1 : 2), 0);
+    for (const p of list) { w -= S.spec[p.n] ? 1 : 2; if (w < 0) { if (force) S.hints.rare1 = 1; return p; } }
+  }
+  return null;
+}
+const heavyD = type => type === 'M' ? 4.5 : 7.5;
+// does a rock on this path miss the ship?
+function clearOfShip(p, v, rad) {
+  if (!ship) return true;
+  const [a, b] = ship.box, T = shipT(), u = vnorm(v), w = vsub(T, p), k = vdot(w, u), c = vsub(w, vsc(u, k));
+  const half = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2];
+  // closest approach to the middle of the ship, against the ship's size across the path
+  const across = Math.hypot(half[1] * Math.abs(c[1]) / (vlen(c) || 1), half[2] * Math.abs(c[2]) / (vlen(c) || 1), half[0] * Math.abs(c[0]) / (vlen(c) || 1));
+  return vlen(c) > across + rad + 2;
+}
+// a rock crosses the part of space the camera is looking at: pick a point in view, at some depth, and start the rock
+// back along its path, out of sight
+function throughView(rad, v, k0, k1) {
+  const V = CV, D = d0(), u = vnorm(v);
+  for (let i = 0; i < 16; i++) {
+    const depth = D * (k0 + (k1 - k0) * rnd()), x = W * (0.12 + 0.76 * rnd()), y = H * (0.14 + 0.56 * rnd());
+    const r = rayDir(x, y, V);
+    let p = vadd(V.pos, vsc(r, depth / -vdot(r, V.rows[2]))), ok = false;
+    for (let j = 0; j < 30; j++) {
+      p = vsub(p, vsc(u, D * 0.3));
+      const sc = project(V, p);
+      if (!(sc[2] > 0)) break; // the path comes from behind the camera
+      const m = rad * V.f / sc[2] + 8;
+      if (sc[0] > W + m || sc[0] < -m || sc[1] < -m || sc[1] > H + m) { ok = true; break; }
+    }
+    if (ok && clearOfShip(p, v, rad) && clearOfCam(p, v, V.pos, D * 0.5 + rad)) return p;
+  }
+  return null;
+}
+// a direction within `cone` radians of `a`
+function coneDir(a, cone) {
+  const [b, c] = perp2(a), th = rnd() * 2 * Math.PI, cz = 1 - rnd() * (1 - Math.cos(cone)), sn = Math.sqrt(1 - cz * cz);
+  return vnorm(vadd(vsc(a, cz), vadd(vsc(b, sn * Math.cos(th)), vsc(c, sn * Math.sin(th)))));
+}
+// the usual camera sits behind the ship, so rocks drift toward it: keep their paths away from the lens
+function clearOfCam(p, v, cam, r) {
+  const u = vnorm(v), w = vsub(cam, p), k = Math.max(0, vdot(w, u));
+  return vlen(vsub(w, vsc(u, k))) > r;
+}
+// Now that the camera can turn, part of the rocks come from anywhere around the ship: in flight mostly from ahead
+// (you fly into them), in orbit from every side, as orbital debris crosses at every angle
+function around(rad, sp) {
+  const D = d0(), T = shipT();
+  for (let i = 0; i < 14; i++) {
+    let u;
+    if (S.trip) { const th = rnd() * 2 * Math.PI, c = 1 - rnd() * (1 - Math.cos(1.3)), sn = Math.sqrt(1 - c * c); u = [c, sn * Math.cos(th), sn * Math.sin(th)]; }
+    else { const az = rnd() * 2 * Math.PI, el = (rnd() * 2 - 1) * 0.75; u = [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)]; }
+    // it misses the ship by half its length to nearly twice
+    const [a, b] = perp2(u), th = rnd() * 2 * Math.PI, m = D * (0.5 + 1.3 * rnd());
+    const v = vsc(u, -sp);
+    let p = vadd(vadd(T, vsc(u, D * 3.1)), vadd(vsc(a, Math.cos(th) * m), vsc(b, Math.sin(th) * m)));
+    if (!clearOfShip(p, v, rad) || !clearOfCam(p, v, CV.pos, D * 0.5 + rad)) continue;
+    // if it would pop up in plain view, it starts further out, small, and fades in
+    const sc = project(CV, p), vis = sc[2] > 0 && sc[0] > -40 && sc[0] < W + 40 && sc[1] > -40 && sc[1] < H + 40;
+    if (vis) p = vadd(p, vsc(u, D * 3));
+    return { p, v, vis };
+  }
+  return null;
+}
+function spawnRock(reg, forced) {
+  const spec = forced || pickSpec(reg);
+  let type = spec ? BASE[spec.fam] : pick(REGIONS[reg].mix);
+  // more of the rocks are rubble piles: loose boulders held together by their own weak gravity, like Itokawa,
+  // Bennu and Ryugu. Most asteroids bigger than a few hundred metres are thought to be built like this
+  if (!spec && ['C', 'S', 'B', 'Q', 'K'].includes(type) && rnd() < (S.trip ? 0.28 : 0.16)) type = 'rubble';
+  const info = ROCKS[type];
+  let d = 0, mass;
+  if (type === 'debris') mass = 0.5 + rnd() * 3.5;
+  else {
+    d = spec ? 3 + rnd() * 4 : type === 'rubble' ? 6 + rnd() * 5 : type === 'M' ? 2.2 + 3.3 * Math.pow(rnd(), 1.8) : 2.5 + 7.5 * Math.pow(rnd(), 1.8);
+    mass = 4 / 3 * Math.PI * Math.pow(d / 2, 3) * info.d;
+  }
+  const photo = spec && spec.how === 'P', D = d0();
+  // too big to reel in: seen from further away
+  const rad = photo ? 7 + rnd() * 5 : type === 'debris' ? 0.7 + rnd() * 1.1 : Math.max(0.6, d / 2);
+  const sp = D * (S.trip ? 0.14 : 0.055) * (0.75 + rnd() * 0.5) * (photo ? 0.5 : 1);
+  // in flight you fly into them, so they come from ahead; in orbit, debris crosses at every angle
+  const v = vsc(S.trip || !started3D() ? coneDir([1, 0, 0], started3D() ? 0.9 : 0.12) : coneDir([1, 0, 0], Math.PI), -sp);
+  let ar = started3D() && rnd() < (photo ? 0.3 : S.trip ? 0.35 : 0.4) ? around(rad, sp) : null;
+  let p = ar ? ar.p : throughView(rad, v, photo ? 2.2 : 0.55, photo ? 3.2 : 2.6);
+  if (!p) { ar = around(rad, sp); if (!ar) return; p = ar.p; }
+  addRock({
+    type, mass, d, rad, scale: ar && ar.vis ? 0.05 : 1, p, v: ar ? ar.v : v, vr: (rnd() - 0.5) * 0.9, x: W * 2, y: 0, z: -1, r: 0,
+    // comet nuclei are fragile: a tug on the tether breaks them, as 73P/Schwassmann–Wachmann broke into dozens of pieces
+    split: !spec && type === 'comet',
+    seed: 1 + Math.floor(rnd() * 1e6), state: 'free', spec, photo, dist: photo ? Math.round(30 + rnd() * 370) : 0, age: 0,
+    heavy: !spec && type !== 'rubble' && type !== 'debris' && d >= heavyD(type)
+  });
+  if (photo && !S.hints.photo) { S.hints.photo = 1; hint('Something rare, too big to reel in: tap it, and a harpoon cuts a core sample as it passes.', 6000); }
+}
+const started3D = () => S.started && !!ship;
+function addRock(o) {
+  o.mesh = G ? G.addRock(o, o.spec ? TIERS[o.spec.tier].col : null, o.spec ? SPEC_INK[o.spec.ink] : null) : null;
+  rocks.push(o); return o;
+}
+// rocks that drifted away, were caught or broke up leave the scene
+function pruneRocks(keep) { rocks = rocks.filter(o => { if (keep(o)) return true; if (G && o.mesh) G.dropRock(o.mesh); return false; }); }
+
+// ---------- meteoroid streams ----------
+// Every few minutes the ship crosses the trail of grit and stones that a comet or a broken asteroid left along
+// its orbit: a burst of small, fast stones, all from one direction, in a haze of dust too fine to catch.
+const STREAM_BONUS = 1.5, STORM_WARN = 9, STORM_ON = 36;
+const storm = { next: 75 + rnd() * 35, phase: null, t: 0, s: null, u: [0.85, 0.5, 0], n: 0, y: { ice: 0, metal: 0, rare: 0 }, spawn: 0, gr: 0, last: '', big: [], spk: 0 };
+// a stream thickens as the ship crosses the middle of the trail, then thins out again
+const stormProf = () => storm.phase === 'on' ? 0.25 + 0.75 * Math.exp(-Math.pow((storm.t / STORM_ON - 0.5) / 0.2, 2)) : 0;
+const stormStage = () => storm.t / STORM_ON < 0.32 ? 'Rising' : storm.t / STORM_ON < 0.68 ? 'Peak' : 'Thinning';
+// in flight you cross more of them than in orbit
+const stormGap = () => S.trip ? 45 + rnd() * 30 : 210 + rnd() * 120;
+let sdust = [];
+function stormUpdate(dt) {
+  // only counts while you are playing: not behind a card, the catalogue, the viewer or the hangar
+  if (modal() || hang.open || !$('card').hidden || !$('setup').hidden || !$('confirm').hidden) return;
+  if (!storm.phase && REGIONS[region()].calm) return; // nothing to cross between the stars
+  if (!storm.phase) { storm.next -= dt; if (storm.next <= 0) stormWarn(); return; }
+  storm.t += dt;
+  if (storm.phase === 'warn' && storm.t >= STORM_WARN) {
+    storm.phase = 'on'; storm.t = 0; storm.spawn = 0;
+    // two or three big stones come through near the peak
+    storm.big = Array.from({ length: S.trip ? 3 : 2 }, () => STORM_ON * (0.3 + rnd() * 0.4)).sort((a, b) => a - b);
+  }
+  else if (storm.phase === 'on') {
+    const pr = stormProf();
+    storm.spawn -= dt;
+    if (storm.spawn <= 0) { if (rocks.length < 32) spawnStreamRock(false); storm.spawn = ((S.trip ? 0.16 : 0.24) + rnd() * 0.14) / pr; }
+    while (storm.big.length && storm.t >= storm.big[0]) { storm.big.shift(); spawnStreamRock(true); }
+    // the dust of the stream: most of it is grains smaller than sand
+    storm.gr += dt * 46 * pr;
+    while (storm.gr >= 1) { storm.gr--; sdust.push(newGrain()); }
+    // and some of it hits the ship: the outer layer of the shield flashes as grains vaporise on it
+    storm.spk -= dt;
+    if (storm.spk <= 0 && ship) { storm.spk = (0.4 + rnd() * 0.6) / (2.5 * pr); hullSpark(); }
+    if (storm.t >= STORM_ON) { storm.phase = 'tail'; storm.t = 0; }
+  } else if (storm.phase === 'tail') {
+    // the last stones go by before the tally
+    if (storm.t > 5 || !rocks.some(o => o.stream === storm.s && o.state === 'free')) stormEnd();
+  }
+  renderStorm();
+}
+function stormWarn() {
+  const rg = region(), list = STREAMS[STREAM_OF[REGIONS[rg].like || rg] || 'near'];
+  let s = list[Math.floor(rnd() * list.length)];
+  if (list.length > 1 && s.name === storm.last) s = list[(list.indexOf(s) + 1) % list.length];
+  // the radiant: the point in the sky that all the stones seem to come from, because they fly in parallel.
+  // Half the time it is ahead and above, in the usual view; half the time anywhere, and you turn to find it
+  let u;
+  if (!S.hints.storm || rnd() < 0.5) { const a = (15 + rnd() * 20) * Math.PI / 180; u = vnorm([Math.cos(a), Math.sin(a), (rnd() - 0.5) * 0.12]); }
+  else { const az = rnd() * 2 * Math.PI, el = (rnd() * 2 - 1) * 0.6; u = [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)]; }
+  Object.assign(storm, { phase: 'warn', t: 0, s, n: 0, y: { ice: 0, metal: 0, rare: 0 }, u, last: s.name, big: [], spk: 0 });
+  play('stream');
+  if (!S.hints.storm) { S.hints.storm = 1; hint('A meteoroid stream is coming: small, fast stones, all from one point in the sky, the radiant. Aim well ahead of them.', 9000); }
+  else if (!S.hints.radiant && !onScreenDir(u)) { S.hints.radiant = 1; hint('This stream comes from behind you. Follow the red mark at the edge to turn toward its radiant.', 8000); }
+  renderStorm();
+}
+function stormEnd() {
+  const y = storm.y, got = [];
+  if (y.ice > 0.05) got.push('+' + fT(y.ice) + ' ice');
+  if (y.metal > 0.05) got.push('+' + fT(y.metal) + ' metal');
+  if (y.rare > 0.004) got.push('+' + fKg(y.rare) + ' rare metals');
+  toast(`${storm.s.name} passed · ${storm.n ? plur(storm.n, 'stone') + ' caught' : 'none caught'}${got.length ? ' · ' + got.join(' · ') : ''}`);
+  storm.phase = null; storm.next = stormGap();
+  renderStorm(); save();
+}
+// a stream's stones and grit all fly one way, away from the radiant, fast, past the ship on every side
+const streamDir = j => vnorm(vadd(vsc(storm.u, -1), [(rnd() - 0.5) * j, (rnd() - 0.5) * j, (rnd() - 0.5) * j]));
+function streamPath(rad, dir) {
+  const D = d0(), T = shipT(), [a, b] = perp2(dir);
+  let pp = T;
+  for (let i = 0; i < 10; i++) {
+    const th = rnd() * 2 * Math.PI, m = D * (0.3 + 1.5 * Math.sqrt(rnd()));
+    pp = vadd(T, vadd(vadd(vsc(a, Math.cos(th) * m), vsc(b, Math.sin(th) * m)), vsc(dir, (rnd() - 0.5) * D)));
+    const st = vsub(pp, vsc(dir, D * 3.2));
+    if (clearOfShip(pp, dir, rad) && clearOfCam(st, dir, CV.pos, D * 0.35 + rad)) break;
+  }
+  return vsub(pp, vsc(dir, D * 3.2));
+}
+function spawnStreamRock(big) {
+  const type = pick(storm.s.mix), info = ROCKS[type];
+  const d = big ? 5.5 + rnd() * 3 : 2 + 3 * Math.pow(rnd(), 1.3), mass = 4 / 3 * Math.PI * Math.pow(d / 2, 3) * info.d;
+  const dir = streamDir(0.06), sp = d0() * (S.trip ? 0.32 : 0.22) * (0.9 + rnd() * 0.3) * (big ? 0.75 : 1), rad = d / 2;
+  addRock({ type, mass, d, rad, scale: 1, p: streamPath(rad, dir), v: vsc(dir, sp), vr: (rnd() - 0.5) * (big ? 0.8 : 2), x: W * 2, y: 0, z: -1, r: 0,
+    seed: 1 + Math.floor(rnd() * 1e6), state: 'free', spec: null, photo: false, dist: 0, heavy: false, stream: storm.s, big, age: 0,
+    // meteoroids are fragile, porous crumbs of their parent: half the big ones break up when the harpoon bites
+    split: big && rnd() < 0.5 });
+  if (big && !S.hints.big) { S.hints.big = 1; hint('A big stone in the stream: it pays three times as much.', 5000); }
+}
+function newGrain() {
+  const dir = streamDir(0.04), sp = d0() * (S.trip ? 0.4 : 0.3) * (0.9 + rnd() * 0.5);
+  return { p: streamPath(0.2, dir), v: vsc(dir, sp), a: 0.15 + rnd() * 0.35, age: 0, life: 6.4 * d0() / sp };
+}
+// a grain vaporises on the shield: a pinprick of light on the side that faces the radiant
+function hullSpark() {
+  const pts = [...Object.values(ship.pts), ...ship.tips], T = shipT();
+  const cand = pts.map(p => [p, vdot(vnorm(vsub(p, T)), storm.u)]).sort((a, b) => b[1] - a[1]).slice(0, Math.max(2, Math.ceil(pts.length / 2)));
+  const p0 = cand[Math.floor(rnd() * cand.length)][0], p = vadd(p0, [(rnd() - 0.5) * 0.8, bobY() + (rnd() - 0.5) * 0.8, (rnd() - 0.5) * 0.8]);
+  const s = proj(p); if (!(s[2] > 0.3)) return;
+  for (let i = 0; i < 4; i++) { const a = rnd() * 6.283, v = 10 + rnd() * 40; parts.push({ x: s[0], y: s[1], vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.18 + rnd() * 0.2, s: i ? 1.5 : 3, col: i % 2 ? F.CREAM : F.OCHRE }); }
+}
+const setTx = (id, s) => { const e = $(id); if (e.textContent !== s) e.textContent = s; };
+function renderStorm() {
+  const e = $('storm'), on = storm.phase === 'warn' || storm.phase === 'on';
+  if (e.hidden === on) e.hidden = !on;
+  if (!on) return;
+  const warn = storm.phase === 'warn', left = (warn ? STORM_WARN : STORM_ON) - storm.t;
+  e.classList.toggle('on', !warn);
+  // out of the way while a panel is open
+  e.classList.toggle('under', ['sheetMap', 'sheetMsg', 'sheetSet', 'sheetRadio'].some(id => !$(id).hidden));
+  setTx('stK', warn ? 'Meteoroid stream ahead' : 'Meteoroid stream');
+  setTx('stN', storm.s.name);
+  setTx('stS', storm.s.from + '. ' + storm.s.note + '.');
+  setTx('stC', warn ? 'In ' + Math.max(1, Math.ceil(left)) + ' s · its stones pay 50% more, and chains last twice as long' : stormStage() + ' · ' + plur(storm.n, 'stone') + ' caught · ' + Math.max(0, Math.ceil(left)) + ' s');
+  $('stBar').style.width = clamp(left / (warn ? STORM_WARN : STORM_ON), 0, 1) * 100 + '%';
+}
+
+// ---------- the ship ----------
+let tipI = 0;
+const bobY = () => Math.sin(t * 0.6) * 0.12;
+const tipW = i => { const p = ship.tips[i % ship.tips.length]; return [p[0], p[1] + bobY(), p[2]]; };
+const nextTip = () => tipI++ % ship.tips.length;
+const tetherPt = i => { const s = proj(tipW(i)); return [s[0], s[1]]; };
+const ptW = k => { const p = ship.pts[k]; return [p[0], p[1] + bobY(), p[2]]; };
+// where a hangar tag points: a system's part, or a module on the truss
+function anchorW(k) {
+  if (ship.pts[k]) return ptW(k);
+  const p = G && G.modSlots ? G.modSlots()[k] : null; return p ? [p[0], p[1] + bobY(), p[2]] : null;
+}
+// the ship's outline on screen, from the corners of its box
+function shipRect(v = CV, withMods) {
+  if (!ship) return [0, 0, 0, 0];
+  const mb = withMods && G && G.modBox ? G.modBox() : null;
+  const a = mb ? ship.box[0].map((q, i) => Math.min(q, mb[0][i])) : ship.box[0], b = mb ? ship.box[1].map((q, i) => Math.max(q, mb[1][i])) : ship.box[1];
+  const y = bobY(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const X of [a[0], b[0]]) for (const Y of [a[1], b[1]]) for (const Z of [a[2], b[2]]) {
+    const s = project(v, [X, Y + y, Z]); if (!(s[2] > 0)) continue;
+    x0 = Math.min(x0, s[0]); y0 = Math.min(y0, s[1]); x1 = Math.max(x1, s[0]); y1 = Math.max(y1, s[1]);
+  }
+  return x0 > x1 ? [0, 0, 0, 0] : [x0, y0, x1, y1];
+}
+function applyShip(force) {
+  if (!G) return;
+  ship = G.setShip(S.model || 'wren', S.ship || 'KESTREL', pad2(S.mission || 1), force);
+  syncMods();
+}
+function syncMods() { if (G && G.setMods) G.setMods(S.mods || {}); }
+
+// ---------- capture ----------
+const grabLv = () => UPG.grab.lv[S.lv.grab - 1];
+// completed families give small bonuses
+const famDone = i => SPECIMENS.every(p => p.fam !== i || S.spec[p.n]);
+function calcBonus() {
+  const d = FAMILIES.map((_, i) => famDone(i));
+  bon = { speed: d[0] ? 1.2 : 1, metal: d[1] ? 1.1 : 1, rare: d[2] ? 1.1 : 1, ice: d[3] ? 1.1 : 1, cables: d[4] ? 1 : 0, chain: d[5] ? 1 : 0,
+    tension: d[6] ? 0.75 : 1, auto: d[7] ? 0.9 : 1, ref: d[8] ? 1.2 : 1, star: d[9], done: d };
+}
+calcBonus();
+const cables = () => grabLv().cables + bon.cables;
+// the harpoon reaches about three ship-lengths and a bit; it flies at about a ship-length a second
+const range = () => d0() * 3.2;
+const hSpeed = () => d0() * 1.1 * bon.speed;
+const modal = () => !$('rare').hidden || !$('cat').hidden || !$('viewer').hidden;
+
+// ---------- modules: machines that make metal every second ----------
+const modN = id => S.mods[id] || 0;
+const modsTotal = () => MODULES.reduce((a, m) => a + modN(m.id), 0);
+// each milestone (10, 25, 50, 100, 150, 200 of a kind) doubles what that kind makes
+const milesOf = n => MILES.filter(x => n >= x).length;
+const nextMile = n => MILES.find(x => n < x);
+const modRate = (m, n = modN(m.id)) => m.rate * n * Math.pow(2, milesOf(n));
+const modCost = (m, n = modN(m.id)) => m.cost * Math.pow(MOD_GROW, n);
+// the price of k more, and how many you can afford
+const modCostK = (m, k, n = modN(m.id)) => m.cost * Math.pow(MOD_GROW, n) * (Math.pow(MOD_GROW, k) - 1) / (MOD_GROW - 1);
+const modMax = (m, metal = S.res.metal, n = modN(m.id)) => Math.max(0, Math.floor(Math.log(metal * (MOD_GROW - 1) / (m.cost * Math.pow(MOD_GROW, n)) + 1) / Math.log(MOD_GROW) + 1e-9));
+// a module shows once you have nearly enough for it, or the one before it
+const modSeen = i => i === 0 || modN(MODULES[i - 1].id) > 0 || modN(MODULES[i].id) > 0 || S.res.metal >= MODULES[i].cost * 0.4;
+// the legacy bonus grows with the cube root of everything ever made: 10% at a thousand tonnes, 100% at a million
+const legacyOf = life => Math.floor(10 * Math.cbrt(Math.max(0, life) / 1000));
+const legMult = () => 1 + (S.legacy || 0) / 100;
+let boostT = 0, boostK = 1;
+const prodBase = () => MODULES.reduce((a, m) => a + modRate(m), 0);
+const prodRate = () => prodBase() * legMult() * bon.metal * (t < boostT ? boostK : 1);
+function buyMod(id, k) {
+  const m = MODULES.find(x => x.id === id); if (!m) return false;
+  const n = modN(id), want = k === 'max' ? modMax(m) : k, c = modCostK(m, want, n);
+  if (want < 1 || c > S.res.metal + 1e-9) { sfx.deny?.(); return false; }
+  const before = milesOf(n);
+  S.res.metal -= c; S.mods[id] = n + want;
+  if (!S.hints.mod1) S.hints.mod1 = 1;
+  play('upgrade');
+  if (milesOf(n + want) > before) toast(m.name + ' × ' + (n + want) + ' · output doubled');
+  syncMods();
+  updateHUD(true); save();
+  return true;
+}
+// leaving a world: the modules and the metal stay behind as an outpost, the ship leaves light
+function leaveOutpost() {
+  const n = modsTotal(), was = S.legacy || 0, now = Math.max(was, legacyOf(S.life));
+  // with no modules and only a little metal there is nothing to leave behind: keep it (no dialog was shown)
+  if (n === 0 && S.res.metal < 50) { S.legacy = now; return { n, was, now }; }
+  S.outposts.push({ at: S.loc, n, metal: Math.round(S.res.metal), rate: prodBase(), day: Math.floor(missionDay()) + 1 });
+  S.legacy = now; S.mods = {}; S.res.metal = 0; boostT = 0;
+  syncMods();
+  return { n, was, now };
+}
+function launch(rock, auto) {
+  rock.state = 'target';
+  const tip = nextTip();
+  tethers.push({ rock, auto, phase: 'shoot', k: 0, tip, hp: tipW(tip) });
+  play('shoot', auto);
+}
+// when does a harpoon at speed s from 'from' meet a rock drifting at constant velocity?
+function intercept(o, from, s) {
+  const r = vsub(o.p, from), v = o.v, a = vdot(v, v) - s * s, b = 2 * vdot(r, v), c = vdot(r, r);
+  let tt;
+  if (Math.abs(a) < 1e-6) tt = -c / b;
+  else { const disc = b * b - 4 * a * c; if (disc < 0) return null; const q = Math.sqrt(disc); tt = Math.min(...[(-b - q) / (2 * a), (-b + q) / (2 * a)].filter(x => x > 0).concat(1e9)); }
+  if (!(tt > 0) || tt > 1e8) return null;
+  return { t: tt, p: vadd(o.p, vsc(v, tt)) };
+}
+// a harpoon at a chosen rock: it flies straight to where the rock will be when it gets there
+function fireAt(o) {
+  const tip = nextTip(), from = tipW(tip), sp = hSpeed();
+  const ic = intercept(o, from, sp) || { t: vlen(vsub(o.p, from)) / sp, p: o.p.slice() };
+  const d = vsub(ic.p, from), l = vlen(d) || 1;
+  tethers.push({ auto: false, phase: 'shoot', tip, u: vsc(d, 1 / l), len: 0, max: l + o.rad * 2 + 3, rock: null, lock: o, k: 0 });
+  aims.push({ p: ic.p, t: 0, T: ic.t, o });
+  play('shoot');
+}
+// a tap on empty space: the harpoon flies towards that point, out to its full reach
+function fireRay(x, y) {
+  const tip = nextTip(), from = tipW(tip), pt = vadd(CV.pos, vsc(rayDir(x, y), vlen(vsub(shipT(), CV.pos)) * 1.3));
+  const d = vsub(pt, from), l = vlen(d) || 1;
+  tethers.push({ auto: false, phase: 'shoot', tip, u: vsc(d, 1 / l), len: 0, max: range(), rock: null, k: 0 });
+  aims.push({ p: pt, t: 0 });
+  play('shoot');
+}
+function segDist3(p, a, b) {
+  const v = vsub(b, a), l = vdot(v, v) || 1, k = clamp(vdot(vsub(p, a), v) / l, 0, 1);
+  return vlen(vsub(p, vadd(a, vsc(v, k))));
+}
+function attach(q, o) {
+  if (o.type === 'rubble' || o.split) o = scatter(o);
+  else puff(o.x, o.y, 9, F.CREAM, 60);
+  q.rock = o; o.state = 'reel'; q.phase = 'reel'; q.k = 0; q.p0 = o.p.slice(); q.v0 = o.v.slice(); q.ten = 0;
+  q.heavy = !!o.heavy; q.dur = q.heavy ? clamp(0.8 + o.mass / 150, 1.6, 4) : 0.8;
+  if (q.heavy && !q.auto && !S.hints.heavy) { S.hints.heavy = 1; hint('Heavy rock: tap it to pull it in faster. Not too fast, or the tether snaps.', 6000); }
+  play('shoot', true);
+}
+// a rubble pile is loose rocks held by weak gravity, like Bennu and Ryugu: the harpoon scatters it.
+// A comet nucleus is weaker still, a fluffy mix of dust and ice: it breaks into a few icy chunks.
+// Catch every piece for half as much again.
+function scatter(o) {
+  const comet = o.type === 'comet', D = d0();
+  const n = comet ? 3 + Math.floor(rnd() * 3) : 5 + Math.floor(rnd() * 5), out = [];
+  const grp = { n, got: 0, y: { ice: 0, metal: 0, rare: 0 }, name: comet ? 'Comet nucleus' : 'Rubble pile' };
+  for (let i = 0; i < n; i++) {
+    const dir = vnorm([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]);
+    const type = comet ? (rnd() < 0.6 ? 'ice' : 'C') : rnd() < 0.65 ? 'C' : 'S', d = comet ? 1.4 + rnd() * 1.6 : 1 + rnd() * 1.8;
+    out.push(addRock({ type, d, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * ROCKS[type].d, rad: d / 2, scale: 1,
+      p: vadd(o.p, vsc(dir, o.rad * 0.4)), v: vadd(o.v, vsc(dir, D * (0.08 + rnd() * 0.12))), vb: o.v.slice(), grp,
+      vr: (rnd() - 0.5) * 2, seed: 1 + Math.floor(rnd() * 1e6), state: 'free', x: o.x, y: o.y, z: o.z, r: 0, age: 0, stream: o.stream }));
+  }
+  o.state = 'gone';
+  for (let i = 0; i < (comet ? 30 : 16); i++) { const a = rnd() * 6.283, v = 20 + rnd() * (comet ? 110 : 70); parts.push({ x: o.x, y: o.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.6 + rnd() * (comet ? 1 : 0.6), s: 2, col: F.CREAM }); }
+  const key = comet ? 'comet' : 'rubble', isNew = !S.seen[key]; S.seen[key] = 1; S.tc[key] = (S.tc[key] || 0) + 1;
+  fx.shake = Math.max(fx.shake, 0.35); buzz([20, 30, 20]);
+  floatText((isNew ? 'New · ' : '') + (comet ? 'Comet nucleus · fragile' : 'Rubble pile'), [(comet ? 'Broke into ' : 'Scattered into ') + n + ' pieces', 'Catch them all: +50%'], o.x + 14, o.y - 60, false);
+  return out[0];
+}
+function pull(q) {
+  q.k += 0.12; q.ten += 0.34 * bon.tension; buzz(6); sfx.tap();
+  if (q.ten >= 1) {
+    const o = q.rock, d = vsub(o.p, tipW(q.tip)), l = vlen(d) || 1;
+    q.phase = 'miss'; q.len = l; q.u = vsc(d, 1 / l);
+    o.state = 'free'; o.v = q.v0.slice(); q.rock = null;
+    fx.shake = 0.6; play('alarm', true); buzz([60, 30, 60]);
+    floatText(null, ['Tether snapped'], o.x + 10, o.y - 30, false);
+  }
+}
+// a big rare object cannot be reeled in: the harpoon bites into it and comes back with a core, as the Philae
+// lander was built to do on comet 67P. The core is a few kilograms; the object sails on
+function sample(q, o) {
+  o.shot = t; q.rock = o; q.phase = 'core'; q.k = 0;
+  fx.flash = 0.6; fx.shake = 0.3; buzz([10, 40, 10]); play('grab');
+  for (let i = 0; i < 22; i++) { const a = rnd() * 6.283, v = 30 + rnd() * 90; parts.push({ x: o.x, y: o.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.5 + rnd() * 0.6, s: 2, col: i % 2 ? F.OCHRE : F.CREAM }); }
+}
+function coreHome(q) {
+  const o = q.coreRock, kg = +(1.5 + rnd() * 3).toFixed(1);
+  for (let i = 0; i < 14; i++) { const [sx, sy] = tetherPt(q.tip), a = rnd() * 6.283, v = 20 + rnd() * 60; parts.push({ x: sx, y: sy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.5 + rnd() * 0.5, s: 2, col: F.OCHRE }); }
+  collect(o.spec, 'P', kg, o, haulOf(o.spec, null));
+}
+// a rare specimen pays a fortune: as much as 8 good catches for a rare one, 25 for a very rare one and 80 for a legendary
+// one, and never less than the price of 1.5, 4 or 12 upgrades
+const HAUL = { R: [8, 1.5], V: [25, 4], L: [80, 12] };
+// the average price of the next upgrade, and a good catch: 300 tonnes of stony or carbonaceous rock
+function avgCost() {
+  const avg = { metal: 0, ice: 0, rare: 0 };
+  for (const k of SYSTEMS) { const lv = UPG[k].lv, c = lv[Math.min(S.lv[k], lv.length - 1)].cost || {}; for (const r in avg) avg[r] += (c[r] || 0) / SYSTEMS.length; }
+  return avg;
+}
+const goodCatch = () => { const e = grabLv().eff; return { metal: 300 * ROCKS.S.metal * e, rare: 0.3 * ROCKS.S.rare * e, ice: 300 * ROCKS.C.ice * e }; };
+function haulOf(p, o) {
+  const avg = { metal: 0, ice: 0, rare: 0 };
+  for (const k of SYSTEMS) { const lv = UPG[k].lv, c = lv[Math.min(S.lv[k], lv.length - 1)].cost || {}; for (const r in avg) avg[r] += (c[r] || 0) / SYSTEMS.length; }
+  // a good catch: 300 tonnes of stony rock (metal, rare metals) or of carbonaceous rock (water ice)
+  const e = grabLv().eff, good = { metal: 300 * ROCKS.S.metal * e, rare: 0.3 * ROCKS.S.rare * e, ice: 300 * ROCKS.C.ice * e };
+  const [n, f] = HAUL[p.tier], y = o ? yieldOf(o) : { ice: 0, metal: 0, rare: 0 }, h = {};
+  for (const r in avg) h[r] = Math.max(n * good[r], f * avg[r]) + y[r] * 3;
+  return h;
+}
+const haulLines = h => [h.metal > 0.05 && '+' + fT(h.metal) + ' metal', h.ice > 0.05 && '+' + fT(h.ice) + ' ice', h.rare > 0.004 && '+' + fKg(h.rare) + ' rare metals'].filter(Boolean);
+function planetAt(x, y) {
+  let hit = null;
+  for (const p of shownPoses()) if (p.R >= 12 && Math.hypot(p.x - x, p.y - y) < p.R && BODIES[p.id] && LOOK[p.id]) hit = p.id;
+  return hit;
+}
+// the rock nearest a point on the screen, if one is close
+// Rocks in reach that are off the screen (behind you, above, below) get a mark at the edge, pointing to them.
+// Tapping a mark turns the camera toward it.
+let edgeMarks = [], edgeBox = { l: 22, r: 100, t: 60, b: 100, at: -9 };
+function edgeRect() {
+  if (t - edgeBox.at < 0.5) return edgeBox;
+  const vis = id => { const e = $(id); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0.1 ? r : null; };
+  const bot = vis('bot'), hair = vis('hair');
+  // below the title, the buttons and the stream panel, above the bottom bar
+  const top = ['tr', 'top', 'storm', 'ctr'].map(vis).filter(Boolean).reduce((m, r) => Math.max(m, r.bottom + 14), 36);
+  edgeBox = { l: 22, r: W - 22, t: Math.min(top, H * 0.45), b: Math.min(H - 26, bot ? bot.top - 14 : hair ? hair.top - 12 : H - 26), at: t };
+  return edgeBox;
+}
+// where a direction in view space meets the edge of the screen
+function edgeAt(w) {
+  const E = edgeRect(), cx = clamp(CV.cx, E.l + 1, E.r - 1), cy = clamp(CV.cy, E.t + 1, E.b - 1);
+  let dx, dy;
+  if (w[2] < -0.05) { dx = CV.f * w[0] / -w[2]; dy = -CV.f * w[1] / -w[2]; dx += CV.cx - cx; dy += CV.cy - cy; }
+  else { dx = w[0]; dy = -w[1]; if (Math.hypot(dx, dy) < 1e-3) dy = 1; }
+  const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+  let k = 1e9;
+  if (dx > 0) k = Math.min(k, (E.r - cx) / dx); if (dx < 0) k = Math.min(k, (E.l - cx) / dx);
+  if (dy > 0) k = Math.min(k, (E.b - cy) / dy); if (dy < 0) k = Math.min(k, (E.t - cy) / dy);
+  return { x: cx + dx * k, y: cy + dy * k, dx, dy };
+}
+const toView = d => [vdot(CV.rows[0], d), vdot(CV.rows[1], d), vdot(CV.rows[2], d)];
+const onScreenDir = u => { const w = toView(u); if (w[2] > -0.05) return false; const x = CV.cx + CV.f * w[0] / -w[2], y = CV.cy - CV.f * w[1] / -w[2]; return x > 0 && x < W && y > 0 && y < H; };
+function chevron(m, col, a, txt) {
+  const ctx = F.getCtx(), s = 8.5, px = -m.dy, py = m.dx, x = m.x - m.dx * 3, y = m.y - m.dy * 3;
+  ctx.globalAlpha = a; ctx.fillStyle = col; ctx.strokeStyle = F.INK; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x + m.dx * s, y + m.dy * s); ctx.lineTo(x - m.dx * s + px * s, y - m.dy * s + py * s); ctx.lineTo(x - m.dx * s * 0.3, y - m.dy * s * 0.3); ctx.lineTo(x - m.dx * s - px * s, y - m.dy * s - py * s); ctx.closePath();
+  ctx.stroke(); ctx.fill();
+  if (txt) { ctx.font = SPOT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 3; const tx = x - m.dx * 22, ty = y - m.dy * 16; ctx.strokeText(txt, tx, ty); ctx.fillText(txt, tx, ty); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; }
+  ctx.globalAlpha = 1;
+}
+function drawEdgeMarks(a) {
+  edgeMarks = [];
+  if (!S.started || !ship || a < 0.05) return;
+  const from = tipW(0), Rg = range();
+  const inView = (x, y, z, r) => z > 0.3 && x > -r * 0.5 && x < W + r * 0.5 && y > -r * 0.5 && y < H + r * 0.5;
+  // (not the ones about to drift into view anyway)
+  const soon = o => { const q = proj(vadd(o.p, vsc(o.v, 2.5))); return inView(q[0], q[1], q[2], o.r); };
+  // a stone on a collision course is always marked, even with the interface put away
+  const off = rocks.filter(o => o.state === 'free' && (o.haz || !hudOff) && !inView(o.x, o.y, o.z, o.r) && (o.haz || !soon(o)))
+    .map(o => [o, vlen(vsub(o.p, from))]).filter(q => q[0].haz || q[1] <= Rg * (q[0].spec || q[0].big ? 1.8 : 1.15)).sort((p, q) => (q[0].haz ? 1 : 0) - (p[0].haz ? 1 : 0) || p[1] - q[1]).slice(0, 6);
+  for (const [o, dist] of off) {
+    const m = edgeAt(toView(vsub(o.p, CV.pos))), col = o.haz ? F.VERM : o.spec ? TIERS[o.spec.tier].col : o.big ? F.VERM : F.CREAM;
+    if (edgeMarks.some(e => Math.hypot(e.x - m.x, e.y - m.y) < 26)) continue;
+    chevron(m, col, (o.haz ? 0.75 + 0.25 * Math.sin(t * 11) : o.spec ? 0.7 + 0.3 * Math.sin(t * 5) : 0.7) * a, o.haz ? 'Collision course' : Math.round(dist) + ' m');
+    edgeMarks.push({ x: m.x, y: m.y, p: o.p });
+  }
+  if (off.length && !S.hints.edge) { S.hints.edge = 1; hint('Rocks come from every side now. The marks at the edge point to them: tap one to turn toward it, or drag.', 8000); }
+}
+// the radiant of a stream: a ring in the sky where the stones come from, or a red mark at the edge
+function drawRadiant(a) {
+  if (!(storm.phase === 'warn' || storm.phase === 'on') || hudOff || a < 0.05) return;
+  const w = toView(storm.u);
+  if (onScreenDir(storm.u)) {
+    const x = CV.cx + CV.f * w[0] / -w[2], y = CV.cy - CV.f * w[1] / -w[2], ctx = F.getCtx(), r = 15 + Math.sin(t * 3) * 2;
+    ctx.globalAlpha = 0.8 * a; ctx.strokeStyle = F.VERM; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+    for (let i = 0; i < 8; i++) { const an = i * 0.785 + 0.39; ctx.beginPath(); ctx.moveTo(x + Math.cos(an) * (r + 5), y + Math.sin(an) * (r + 5)); ctx.lineTo(x + Math.cos(an) * (r + 13), y + Math.sin(an) * (r + 13)); ctx.stroke(); }
+    ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.fillText('Radiant · ' + storm.s.name, x + r + 18, y + 4); ctx.globalAlpha = 1;
+  } else {
+    const m = edgeAt(w); chevron(m, F.VERM, (0.75 + 0.25 * Math.sin(t * 6)) * a, 'Radiant');
+    edgeMarks.push({ x: m.x, y: m.y, dir: storm.u });
+  }
+}
+// turn the camera so that a point (or a direction) comes into view beside the ship
+function lookToward(p, dir) {
+  const T = shipT(), u = dir || vnorm(vsub(p, T));
+  const z = vnorm([-u[0], -u[1] + 0.35, -u[2]]);
+  const az = Math.atan2(z[0], z[2]) + 0.3, el = clamp(Math.asin(clamp(z[1], -1, 1)), -1.1, 1.1);
+  cam3.taz = cam3.az + wrapPi(az - cam3.az); cam3.tel = el; cam3.idle = 0;
+}
+function rockAt(x, y, tol = 90) {
+  let best = null, bd = tol;
+  for (const o of rocks) {
+    if ((o.state !== 'free' && o.state !== 'target') || !(o.z > 0.3) || (o.photo && o.shot)) continue;
+    const d = Math.hypot(o.x - x, o.y - y) - o.r;
+    if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
+const busy = () => tethers.filter(q => !q.auto && q.phase !== 'miss').length >= cables();
+function aimAt(o, x, y) {
+  if (busy()) { floatText(null, ['Tethers busy'], x, y - 20, true); return; }
+  const dist = vlen(vsub(o.p, tipW(tipI)));
+  if (!o.haz && dist > range()) { floatText(null, ['Out of reach · ' + Math.round(dist) + ' m'], x, y - 20, true); return; }
+  fireAt(o);
+}
+let lastTap = { t: -9, x: 0, y: 0 };
+function onTap(x, y) {
+  if (!S.started || modal() || !ship) return;
+  lastAct = t;
+  // a comet: through its tail
+  if (comet) { const s = proj(comet.p); if (s[2] > 0.3 && Math.hypot(s[0] - x, s[1] - y) < 60) { catchComet(); return; } }
+  // a mark at the edge turns the camera
+  const em = edgeMarks.find(m => Math.hypot(m.x - x, m.y - y) < 30);
+  if (em) { lookToward(em.p, em.dir); sfx.tap(); return; }
+  // pull a heavy rock that is being reeled in
+  for (const q of tethers) if (q.phase === 'reel' && q.heavy && Math.hypot(q.rock.x - x, q.rock.y - y) < q.rock.r + 34) { pull(q); return; }
+  // a rock: the harpoon aims itself ahead of it
+  const o = rockAt(x, y);
+  if (o) { aimAt(o, x, y); return; }
+  // a planet opens in the viewer
+  const id = planetAt(x, y); if (id) { openViewer(id); return; }
+  // a double tap on empty space brings the camera home
+  if (t - lastTap.t < 0.35 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) { recentre(); lastTap.t = -9; return; } // zoom back
+  lastTap = { t, x, y };
+  if (busy()) { floatText(null, ['Tethers busy'], x, y - 20, true); return; }
+  fireRay(x, y);
+}
+// Space: the nearest rock within reach, the one the harpoon would meet soonest
+function fireBest() {
+  if (!S.started || modal() || !ship || hang.open) return;
+  const hz0 = hazOn(); if (hz0 && hz0.z > 0.3) { lastAct = t; aimAt(hz0, hz0.x, hz0.y); return; }
+  const from = tipW(tipI), sp = hSpeed();
+  let best = null, bt = 1e9;
+  for (const o of rocks) {
+    if (o.state !== 'free' || (o.photo && o.shot) || !(o.z > 0.3)) continue;
+    if (vlen(vsub(o.p, from)) > range()) continue;
+    const ic = intercept(o, from, sp); if (ic && ic.t < bt) { bt = ic.t; best = o; }
+  }
+  if (best) aimAt(best, best.x, best.y);
+  else { const [x, y] = tetherPt(tipI); floatText(null, ['Nothing within reach'], x + 10, y - 30, true); }
+}
+function yieldOf(o) {
+  const k = ROCKS[o.type], e = grabLv().eff;
+  return { ice: o.mass * k.ice * e * bon.ice, metal: o.mass * k.metal * e * bon.metal, rare: o.mass * k.rare / 1000 * e * bon.rare };
+}
+let metalBump = false;
+function addRes(y) { S.res.ice += y.ice; S.res.metal += y.metal; S.res.rare += y.rare; S.life += Math.max(0, y.metal); if (y.metal > 0) metalBump = true; }
+// labels that appear close together stack downwards instead of overlapping
+let ftLast = { t: -9, x: 0, y: 0, n: 0 };
+function floatText(kick, lines, x, y, soft) {
+  if (t - ftLast.t < 1.4 && Math.abs(x - ftLast.x) < 160 && Math.abs(y - ftLast.y) < 120) { ftLast.n = (ftLast.n + 1) % 3; y += ftLast.n * 70; }
+  else { ftLast.n = 0; ftLast.x = x; ftLast.y = y; }
+  ftLast.t = t;
+  const e = document.createElement('div');
+  e.className = 'ft' + (soft ? ' soft' : '');
+  e.innerHTML = (kick ? `<i>${esc(kick)}</i>` : '') + lines.map(l => `<b>${esc(l)}</b>`).join('');
+  e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px';
+  $('fx').appendChild(e); setTimeout(() => e.remove(), 2500);
+  const w = e.offsetWidth, h = e.offsetHeight;
+  if (x + w > W - 8) e.style.left = Math.max(8, W - 8 - w) + 'px';
+  if (y < 8) e.style.top = '8px'; else if (y + h > H - 8) e.style.top = (H - 8 - h) + 'px';
+}
+const chainMult = n => Math.min(2.5, 1 + 0.15 * (n - 1));
+function capture(o, tip, auto) {
+  let mult = 1;
+  if (!auto) {
+    mult = bumpStreak(o);
+  }
+  const y = o.spec ? haulOf(o.spec, o) : yieldOf(o);
+  if (!o.spec) { const k = mult * (o.stream ? STREAM_BONUS : 1) * (o.big ? 3 : 1); y.ice *= k; y.metal *= k * legMult(); y.rare *= k; addRes(y); }
+  // a piece of a pile or a nucleus: all of them pay half as much again
+  let grpDone = null;
+  if (o.grp) { const g = o.grp; g.got++; for (const r in g.y) g.y[r] += y[r]; if (g.got === g.n) grpDone = g; }
+  if (o.stream && o.stream === storm.s) { storm.n++; storm.y.ice += y.ice; storm.y.metal += y.metal; storm.y.rare += y.rare; }
+  S.caught++;
+  goalAdd('catch'); goalAdd('type', 1, g => g.type === o.type); if (o.stream) goalAdd('stream');
+  goalAdd('haul', y.metal, g => g.res === 'metal'); goalAdd('haul', y.ice, g => g.res === 'ice');
+  S.tc[o.type] = (S.tc[o.type] || 0) + 1; S.th[o.type] = Math.max(S.th[o.type] || 0, o.mass);
+  // the catch feeds the machines: three seconds of production
+  if (!o.spec && !auto) { const pb = prodRate() * 3 * mult; if (pb > 0) { addRes({ ice: 0, metal: pb, rare: 0 }); y.metal += pb; } }
+  const [sx, sy] = tetherPt(tip);
+  const lines = [];
+  if (y.ice > 0.05) lines.push('+' + fT(y.ice) + ' ice');
+  if (y.metal > 0.05) lines.push('+' + fT(y.metal) + ' metal');
+  if (y.rare > 0.004) lines.push('+' + fKg(y.rare) + ' rare metals');
+  if (o.grp) lines.push('Piece ' + o.grp.got + ' of ' + o.grp.n);
+  const isNew = !S.seen[o.type]; S.seen[o.type] = 1;
+  if (grpDone) {
+    const b = { ice: grpDone.y.ice * 0.5, metal: grpDone.y.metal * 0.5, rare: grpDone.y.rare * 0.5 }; addRes(b);
+    setTimeout(() => floatText('Every piece · ' + grpDone.name, haulLines(b).length ? haulLines(b) : ['+50%'], sx + 16, sy - 120, false), 450);
+    buzz([30, 40, 30]); fx.flash = Math.max(fx.flash, 0.25);
+    goalAdd('pile');
+  }
+  if (o.spec) collect(o.spec, 'C', o.mass, o, y);
+  else floatText((isNew ? 'New type · ' : '') + (o.big ? 'Big stone · ' : '') + (o.stream ? o.stream.name + ' · ' + ROCKS[o.type].code + '-type' : ROCKS[o.type].short), lines.length ? lines : ['Nothing worth keeping'], sx + 16, sy - 30 - lines.length * 22);
+  const col = o.spec ? F.OCHRE : o.type === 'ice' || o.type === 'comet' ? F.CREAM : o.type === 'M' ? F.OCHRE : F.VERM;
+  for (let i = 0; i < (o.spec ? 36 : 18); i++) {
+    const a = rnd() * 6.283, v = 30 + rnd() * 110;
+    parts.push({ x: o.x, y: o.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.5 + rnd() * 0.7, s: 2 + (rnd() < 0.3) * 1.5, col: i % 3 ? col : F.CREAM });
+  }
+  // the cargo flies home: to the counters in orbit, into the hold while the counters are put away
+  for (let i = 0; i < 8; i++) parts.push({ x: sx, y: sy, vx: 0, vy: 0, t: 0, life: 0.9 + i * 0.05, s: 3, col: i % 2 ? col : F.VERM, fly: i, hold: hudOff });
+  if (!S.hints.tap && !auto) { S.hints.tap = 1; hint(''); }
+  play('grab', auto);
+  updateHUD(true);
+}
+// a rare specimen goes into the catalogue (or, if you have it, pays a small bonus)
+function collect(p, how, val, o, haul) {
+  const had = S.spec[p.n];
+  if (had) {
+    // one you already have still pays, at half the haul
+    for (const r in haul) haul[r] *= 0.5;
+    addRes(haul); had.c++;
+    floatText('Already in your catalogue', [p.name, ...haulLines(haul)], (o ? o.x : W / 2) + 14, (o ? o.y : H / 2) - 50, false);
+    updateHUD(true); return;
+  }
+  addRes(haul);
+  S.spec[p.n] = { c: 1, d: Math.floor(missionDay()) + 1, loc: S.trip ? S.trip.to : S.loc, how, v: val };
+  calcBonus(); save();
+  showRare(p, how, val, haul);
+}
+
+// ---------- streaks ----------
+// Catches in quick succession pay more: each one within six seconds of the last adds 15%, up to two and a half times
+const STREAK_T = 6, MILE_S = [3, 5, 8, 11];
+function bumpStreak(o) {
+  chain.n = t - chain.t < chain.win ? chain.n + 1 : 1; chain.t = t;
+  // in a meteoroid stream a streak lasts half as long again
+  chain.win = (o && o.stream ? STREAK_T * 1.5 : STREAK_T) + bon.chain;
+  if (chain.n >= 2) {
+    const big = MILE_S.includes(chain.n), e = $('streak');
+    sfx.streak(chain.n);
+    e.hidden = false;
+    $('skN').textContent = '×' + chain.n; $('skB').textContent = '+' + Math.round(chainMult(chain.n) * 100 - 100) + '% yield';
+    e.classList.remove('pop', 'big'); void e.offsetWidth; e.classList.add(big ? 'big' : 'pop');
+    if (big) { fx.flash = Math.max(fx.flash, 0.22); buzz([15, 30, 15, 30, 40]); }
+    if (!S.hints.streak) { S.hints.streak = 1; hint('A streak: every catch within six seconds of the last pays 15% more. Keep it going.', 6000); }
+  }
+  goalMax('streak', chain.n);
+  return chainMult(chain.n);
+}
+function endStreak(quiet) {
+  if (chain.n >= 3 && !quiet && ship) { const [x0, y0] = shipRect(); floatText(null, ['Streak over · ×' + chain.n], x0, y0 - 40, true); }
+  chain.n = 0; chain.t = -9; $('streak').hidden = true;
+}
+function streakStep() {
+  if (chain.n < 2 || !ship) return;
+  const k = 1 - (t - chain.t) / chain.win;
+  if (k <= 0) { endStreak(); return; }
+  const e = $('streak'), [x0, y0, x1] = shipRect();
+  e.style.transform = `translate(${Math.round(clamp((x0 + x1) / 2 - 74, 8, W - 160))}px,${Math.round(Math.max(60, y0 - 88))}px)`;
+  $('skBar').style.transform = `scaleX(${k.toFixed(3)})`; e.classList.toggle('low', k < 0.3);
+}
+// a puff of dust where something is struck
+function puff(x, y, n, col, sp = 70) {
+  for (let i = 0; i < n; i++) { const a = rnd() * 6.283, v = sp * (0.25 + rnd()); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.35 + rnd() * 0.5, s: 1.5 + (rnd() < 0.3) * 1.5, col: i % 3 ? col : F.CREAM }); }
+}
+
+// ---------- collision course ----------
+// Now and then a stone is on a path that ends at the ship. A blow from a harpoon turns it aside, as the DART probe
+// turned the little moon Dimorphos in 2022. These only come while you are playing: the clock stops when you are away.
+let hazT = 60, lastAct = -99;
+const HAZ_T = 9;
+const hazGap = () => S.trip ? 55 + rnd() * 60 : 130 + rnd() * 110;
+const hazOn = () => rocks.find(o => o.haz && o.state === 'free');
+const sheetsShut = () => $('sheetMap').hidden && $('sheetMsg').hidden && $('sheetSet').hidden && $('sheetRadio').hidden;
+const away = () => modal() || hang.open || document.hidden || !$('card').hidden || !sheetsShut() || !$('confirm').hidden || !$('setup').hidden;
+const shipHit = () => ship ? Math.max(1.5, vlen(vsub(ship.box[1], ship.box[0])) * 0.3) : 2;
+function spawnHazard() {
+  const D = d0(), T = shipT(), dist = D * 4.4;
+  const [sx0, sy0, sx1, sy1] = shipRect(), cx = (sx0 + sx1) / 2, cy = (sy0 + sy1) / 2, cd = vlen(vsub(T, CV.pos));
+  let u = null;
+  // it starts where you can see it: somewhere on the screen, away from the ship
+  for (let i = 0; i < 24 && !u; i++) {
+    const x = W * (0.1 + 0.8 * rnd()), y = H * (0.16 + 0.56 * rnd());
+    if (Math.hypot(x - cx, y - cy) < Math.min(W, H) * 0.28) continue;
+    const c = vnorm(vsub(vadd(CV.pos, vsc(rayDir(x, y), cd + D * (0.4 + 2 * rnd()))), T)), s = proj(vadd(T, vsc(c, dist)));
+    if (s[2] > 0.3 && s[0] > 30 && s[0] < W - 30 && s[1] > 70 && s[1] < H - 120) u = c;
+  }
+  if (!u) u = coneDir([1, 0, 0], S.trip ? 0.9 : Math.PI);
+  const mix = REGIONS[region()].mix;
+  let type = pick(mix);
+  if (['debris', 'rubble', 'comet'].includes(type) || !ROCKS[type]) type = mix.S ? 'S' : mix.ice ? 'ice' : 'C';
+  const d = 2.4 + rnd() * 2.2;
+  addRock({ type, d, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * ROCKS[type].d, rad: d / 2, scale: 0.05, p: vadd(T, vsc(u, dist)), v: vsc(u, -dist / HAZ_T),
+    vr: (rnd() - 0.5) * 1.8, x: W * 2, y: 0, z: -1, r: 0, seed: 1 + Math.floor(rnd() * 1e6), state: 'free', age: 0, haz: { t0: t } });
+  play('alarm'); toast('Collision course · tap the stone', true);
+  if (!S.hints.haz) { S.hints.haz = 1; hint('A stone is heading straight for the ship. Tap it: a harpoon knocks it off course.', 7000); }
+}
+// knock it off its path, sideways as you see it
+function nudge(o, k) {
+  const T = shipT(), u = vnorm(o.v), sp = vlen(o.v), left = Math.max(0.5, vlen(vsub(o.p, T)) / sp);
+  let side = vsub(CV.rows[1], vsc(u, vdot(CV.rows[1], u)));
+  if (vlen(side) < 0.2) side = perp2(u)[0];
+  side = vsc(vnorm(side), rnd() < 0.5 ? -1 : 1);
+  o.v = vadd(o.v, vsc(side, Math.max(sp * 0.4, (d0() * k + o.rad) / left)));
+  o.haz = null;
+}
+function deflect(q, o) {
+  nudge(o, 1.1); o.vr *= 3; o.defl = t;
+  q.phase = 'miss'; q.lock = null;
+  S.defl = (S.defl || 0) + 1;
+  fx.flash = Math.max(fx.flash, 0.45); fx.shake = Math.max(fx.shake, 0.5); play('grab'); sfx.thud(); buzz([30, 30, 60]);
+  puff(o.x, o.y, 26, F.VERM, 120);
+  bumpStreak(o);
+  floatText('Deflected', ['It will miss the ship', 'Catch it for the ore'], o.x + 16, o.y - 56, false);
+  goalAdd('deflect');
+}
+function impact(o) {
+  const lv = S.lv.shield, loss = 0.3 * (1 - 0.9 * (lv - 1) / 19);
+  const lost = { ice: S.res.ice * loss, metal: S.res.metal * loss, rare: S.res.rare * loss };
+  for (const r in lost) S.res[r] -= lost[r];
+  o.state = 'gone'; o.haz = null; S.hits = (S.hits || 0) + 1;
+  fx.shake = 1.5; fx.flash = 1; play('alarm', true); sfx.thud(); buzz([140, 50, 220]);
+  const [x0, y0, x1, y1] = shipRect(), x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+  puff(x, y, 46, F.VERM, 190); puff(x, y, 20, F.OCHRE, 90);
+  endStreak(true);
+  const ls = [lost.metal > 0.05 && '−' + fT(lost.metal) + ' metal', lost.ice > 0.05 && '−' + fT(lost.ice) + ' ice', lost.rare > 0.004 && '−' + fKg(lost.rare) + ' rare metals'].filter(Boolean);
+  floatText('Impact · ' + UPG.shield.lv[lv - 1].n + ' held', ls.length ? ls : ['No cargo to lose'], x0, y0 - 70, false);
+  if (!S.hints.hit) { S.hints.hit = 1; hint(`The shields took the blow, but ${Math.round(loss * 100)}% of the cargo was knocked loose. Better shields lose less.`, 8000); }
+  updateHUD(true);
+}
+function hazardStep(dt) {
+  if (!ship) return;
+  const h = hazOn();
+  if (!h) {
+    // the clock only runs while you play
+    if (t - lastAct < 25 && !away()) hazT -= dt;
+    if (hazT <= 0) {
+      if (S.caught >= 3 && S.visited.length >= 2 && !storm.phase) spawnHazard();
+      hazT = hazGap();
+    }
+    return;
+  }
+  // a panel opened, or you looked away: it passes wide instead
+  if (away()) { nudge(h, 1.6); return; }
+  if (vlen(vsub(h.p, shipT())) < h.rad + shipHit()) impact(h);
+}
+const HAZF = '700 11px "Space Mono", monospace';
+function drawHazards(ctx, a) {
+  for (const o of rocks) {
+    if (!o.haz || o.state !== 'free' || !(o.z > 0.3)) continue;
+    const T = shipT(), left = Math.max(0, (vlen(vsub(o.p, T)) - shipHit() - o.rad) / (vlen(o.v) || 1)), s = proj(T);
+    const k = Math.max(15, o.r * 1.5) + Math.sin(t * 11) * 2.5;
+    ctx.globalAlpha = a; F.brackets(o.x - k, o.y - k, o.x + k, o.y + k, 9, F.VERM, 2.4);
+    // its path, as far as the ship
+    ctx.save(); ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t * 34; ctx.strokeStyle = F.VERM; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.75 * a;
+    ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(lerp(o.x, s[0], 0.86), lerp(o.y, s[1], 0.86)); ctx.stroke(); ctx.restore();
+    // the label, on its own dark plate so it reads over any sky
+    const l1 = 'Collision course · ' + left.toFixed(1) + ' s', l2 = 'Tap to deflect';
+    ctx.font = HAZF; ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = a;
+    const tw = Math.max(ctx.measureText('Collision course · 0.0 s').width, ctx.measureText(l2).width) + 12;
+    const tx = o.x + k + 8 + tw > W - 8 ? o.x - k - 8 - tw : o.x + k + 8, ty = clamp(o.y - 18, 8, H - 44);
+    ctx.fillStyle = F.INK || '#15110e'; ctx.fillRect(tx, ty, tw, 36);
+    ctx.strokeStyle = F.VERM; ctx.lineWidth = 1.2; ctx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 35);
+    ctx.fillStyle = F.VERM; ctx.fillText(l1, tx + 6, ty + 14);
+    ctx.fillStyle = F.CREAM; ctx.fillText(l2, tx + 6, ty + 29);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---------- comets ----------
+// Now and then, while you are playing, a comet crosses the sky. Tap it in time and the ship flies through its tail,
+// as Stardust flew through the dust of comet Wild 2 in 2004: the dust and ice feed the machines for a while, or fill
+// the tank. The dust tail is broad and pale, the ion tail thin and blue; both point away from the Sun.
+const COMET_T = 12, COMET_GAP = () => 150 + rnd() * 150;
+let comet = null, cometNext = COMET_GAP();
+function cometStep(dt) {
+  if (!S.started) return;
+  if (comet) { comet.k += dt; comet.p = vadd(comet.p, vsc(comet.v, dt)); if (comet.k > COMET_T) { comet = null; cometNext = COMET_GAP(); } return; }
+  if (t - lastAct > 120 || modal() || hang.open || !$('card').hidden) return;
+  cometNext -= dt;
+  if (cometNext <= 0) spawnComet();
+}
+function spawnComet() {
+  const r = CV.rows, dist = 14 * d0(), hw = dist * (W / 2) / CV.f, hh = dist * (H / 2) / CV.f, side = rnd() < 0.5 ? -1 : 1;
+  const fwd = vsc(r[2], -1), y = (0.28 + rnd() * 0.2) * hh;
+  const p = vadd(CV.pos, vadd(vsc(fwd, dist), vadd(vsc(r[0], -side * 0.85 * hw), vsc(r[1], y))));
+  comet = { p, v: vadd(vsc(r[0], side * 1.7 * hw / COMET_T), vsc(r[1], -0.12 * hh / COMET_T)), k: 0, tail: dist * 0.45 };
+  sfx.tap?.();
+  if (!S.hints.comet) { S.hints.comet = 1; hint('A comet! Tap it before it passes to fly through its tail.', 7000); }
+}
+function catchComet() {
+  const c = comet; comet = null; cometNext = COMET_GAP();
+  const s = proj(c.p), x = s[2] > 0.3 ? s[0] : W / 2, y = s[2] > 0.3 ? s[1] : H / 3;
+  const r = prodBase() * legMult() * bon.metal;
+  if (r > 0 && rnd() < 0.65) {
+    boostT = t + 40; boostK = 5;
+    floatText('Through the tail', ['Production × 5 for 40 s'], x + 16, y - 20);
+  } else {
+    const cap = UPG.tank.lv[S.lv.tank - 1].cap, h = { ice: Math.max(10, cap), metal: Math.max(25, r * 180), rare: 0 };
+    addRes(h);
+    floatText('Comet ice and dust', haulLines(h), x + 16, y - 20);
+  }
+  fx.flash = Math.max(fx.flash, 0.35); play('grab'); buzz([20, 40, 20, 40, 60]);
+  if (!S.hints.comet2) { S.hints.comet2 = 1; setTimeout(() => hint('Stardust flew through the dust of comet Wild 2 in 2004 and brought the grains home in 2006.', 7000), 1600); }
+  updateHUD(true);
+}
+function drawComet(a) {
+  if (!comet || a < 0.05) return;
+  const c = comet, ctx = F.getCtx(), s = proj(c.p), fade = clamp(Math.min(c.k / 1.2, (COMET_T - c.k) / 1.5), 0, 1) * a;
+  if (!(s[2] > 0.3) || s[0] < -30 || s[0] > W + 30 || s[1] < -30 || s[1] > H + 30) {
+    const m = edgeAt(toView(vsub(c.p, CV.pos))); chevron(m, F.OCHRE, (0.7 + 0.3 * Math.sin(t * 5)) * fade, 'Comet'); edgeMarks.push({ x: m.x, y: m.y, p: c.p });
+    return;
+  }
+  const away = vsc(L, -1), back = vnorm(vsc(c.v, -1));
+  const tailTo = (k, bend) => proj(vadd(c.p, vadd(vsc(away, c.tail * k), vsc(back, c.tail * bend))));
+  ctx.save();
+  // the dust tail: a broad pale fan that curves back along the path
+  const d1 = tailTo(0.55, 0.12), d2 = tailTo(1, 0.4);
+  if (d2[2] > 0.3 && d1[2] > 0.3) {
+    const dx = d2[0] - s[0], dy = d2[1] - s[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l, w0 = 5, w1 = Math.min(60, l * 0.28);
+    const g = ctx.createLinearGradient(s[0], s[1], d2[0], d2[1]); g.addColorStop(0, 'rgba(242,232,211,0.75)'); g.addColorStop(0.5, 'rgba(232,206,150,0.25)'); g.addColorStop(1, 'rgba(232,206,150,0)');
+    ctx.globalAlpha = fade; ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(s[0] + nx * w0, s[1] + ny * w0);
+    ctx.quadraticCurveTo(d1[0] + nx * w1 * 0.6, d1[1] + ny * w1 * 0.6, d2[0] + nx * w1, d2[1] + ny * w1);
+    ctx.lineTo(d2[0] - nx * w1 * 0.4, d2[1] - ny * w1 * 0.4);
+    ctx.quadraticCurveTo(d1[0] - nx * w1 * 0.2, d1[1] - ny * w1 * 0.2, s[0] - nx * w0, s[1] - ny * w0);
+    ctx.closePath(); ctx.fill();
+  }
+  // the ion tail: thin, straight, blue
+  const i2 = tailTo(1.25, 0);
+  if (i2[2] > 0.3) {
+    const g = ctx.createLinearGradient(s[0], s[1], i2[0], i2[1]); g.addColorStop(0, 'rgba(150,190,255,0.85)'); g.addColorStop(1, 'rgba(120,160,255,0)');
+    ctx.globalAlpha = fade; ctx.strokeStyle = g; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(i2[0], i2[1]); ctx.stroke();
+  }
+  // the coma, and a ring that runs out with the time left
+  const gl = ctx.createRadialGradient(s[0], s[1], 0, s[0], s[1], 16); gl.addColorStop(0, 'rgba(255,250,235,1)'); gl.addColorStop(0.35, 'rgba(242,232,211,0.6)'); gl.addColorStop(1, 'rgba(242,232,211,0)');
+  ctx.globalAlpha = fade; ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(s[0], s[1], 16, 0, 6.283); ctx.fill();
+  if (!hudOff) {
+    const left = 1 - c.k / COMET_T, rr = 24 + Math.sin(t * 5) * 1.5;
+    ctx.strokeStyle = F.OCHRE; ctx.lineWidth = 2; ctx.globalAlpha = 0.9 * fade;
+    ctx.beginPath(); ctx.arc(s[0], s[1], rr, -Math.PI / 2, -Math.PI / 2 + left * 6.283); ctx.stroke();
+    ctx.font = SPOT; ctx.fillStyle = F.OCHRE; ctx.textBaseline = 'alphabetic';
+    const lab = 'Comet · tap · ' + Math.ceil(COMET_T - c.k) + ' s', tw = ctx.measureText(lab).width;
+    ctx.fillText(lab, s[0] + rr + 8 + tw > W - 8 ? s[0] - rr - 8 - tw : s[0] + rr + 8, s[1] + 4);
+  }
+  ctx.restore();
+}
+
+// ---------- Mission Control's goals for the trip ----------
+// Up to three small jobs each trip. Mission Control cannot send cargo across space: what it can send is
+// information. Each goal met earns tracking time on the big radio dishes on Earth, and a finer fix on your path
+// trims the arrival burn, so propellant is left over. Meet them all and it sends an orbiter's map of the world
+// ahead: one prospecting site found before you arrive.
+const niceT = x => x < 10 ? Math.round(x) : x < 100 ? Math.round(x / 5) * 5 : x < 1000 ? Math.round(x / 50) * 50 : Math.round(x / 500) * 500;
+function makeGoals(secs, reg) {
+  const R0 = REGIONS[reg], mix = R0.mix, rate = R0.rate, n = secs < 45 ? 1 : secs < 90 ? 2 : 3;
+  const nCatch = clamp(Math.round(secs * rate * 0.22), 3, 40);
+  const pool = [{ k: 'catch', need: nCatch }, { k: 'streak', need: (secs < 60 ? 3 : secs < 150 ? 4 : 5) + (rate >= 0.8 ? 1 : 0) }];
+  const types = Object.keys(mix).filter(k => mix[k] >= 0.12 && !['debris', 'rubble', 'comet'].includes(k));
+  if (types.length) { const ty = types[Math.floor(rnd() * types.length)]; pool.push({ k: 'type', type: ty, need: clamp(Math.round(secs * rate * mix[ty] * 0.3), 2, 12) }); }
+  if (secs >= 70 && S.caught >= 3) pool.push({ k: 'deflect', need: 1 });
+  if (secs >= 60 && (mix.rubble || 0) + (mix.comet || 0) >= 0.12) pool.push({ k: 'pile', need: 1, comet: !mix.rubble });
+  if (secs >= 130) pool.push({ k: 'stream', need: 4 });
+  const e = grabLv().eff;
+  for (const r of ['metal', 'ice']) {
+    let per = 0; for (const k in mix) per += mix[k] * (k === 'debris' ? 2.2 : 130 * ROCKS[k].d) * ROCKS[k][r];
+    const need = niceT(per * e * nCatch * 0.9);
+    if (need >= 2) pool.push({ k: 'haul', res: r, need });
+  }
+  // a different mix each trip, never two of the same kind
+  const out = [];
+  while (out.length < n && pool.length) { const g = pool.splice(Math.floor(rnd() * pool.length), 1)[0]; if (!out.some(x => x.k === g.k)) out.push({ ...g, have: 0, done: 0 }); }
+  return out;
+}
+const goalText = g => g.k === 'catch' ? `Catch ${g.need} rocks` : g.k === 'type' ? `Catch ${g.need} × ${ROCKS[g.type].short}` : g.k === 'streak' ? `Reach a ×${g.need} streak`
+  : g.k === 'deflect' ? 'Deflect a stone on a collision course' : g.k === 'pile' ? (g.comet ? 'Catch every piece of a comet nucleus' : 'Catch every piece of a rubble pile')
+  : g.k === 'stream' ? `Catch ${g.need} stones of a meteoroid stream` : `Bring in ${fT(g.need)} of ${g.res === 'ice' ? 'water ice' : 'metal'}`;
+const goalProg = g => g.k === 'haul' ? fT(Math.min(g.have, g.need)) + ' / ' + fT(g.need) : g.need > 1 ? Math.min(g.have, g.need) + ' / ' + g.need : '';
+let goalT = 0;
+function showGoals(ms) { const e = $('goals'); e.classList.remove('min'); $('gTog').setAttribute('aria-expanded', 'true'); clearTimeout(goalT); if (ms) goalT = setTimeout(() => { e.classList.add('min'); $('gTog').setAttribute('aria-expanded', 'false'); }, ms); }
+function renderGoals() {
+  const gs = S.trip && S.trip.goals, el = $('goals');
+  if (el.hidden !== !gs) el.hidden = !gs;
+  if (!gs) return;
+  setHTML($('gList'), gs.map(g => `<li class="${g.done ? 'done' : ''}"><i></i><span>${esc(goalText(g))}</span><b>${g.done ? 'Done' : goalProg(g)}</b></li>`).join(''));
+  setHTML($('gPips'), gs.map(g => `<i class="${g.done ? 'on' : ''}"></i>`).join(''));
+}
+function goalAdd(k, amt = 1, f) {
+  const gs = S.trip && S.trip.goals; if (!gs) return;
+  for (const g of gs) if (g.k === k && !g.done && (!f || f(g))) { g.have += amt; if (g.have >= g.need - 1e-9) goalDone(g); }
+}
+function goalMax(k, v) {
+  const gs = S.trip && S.trip.goals; if (!gs) return;
+  for (const g of gs) if (g.k === k && !g.done) { g.have = Math.max(g.have, v); if (g.have >= g.need) goalDone(g); }
+}
+const burnTrim = tr => { const cap = UPG.tank.lv[S.lv.tank - 1].cap, x = Math.max(0, Math.min(cap - S.res.prop, Math.max(1, 0.06 * tr.use))); S.res.prop += x; return x; };
+function goalDone(g) {
+  g.done = 1; g.have = g.need;
+  const tr = S.trip, x = burnTrim(tr), all = tr.goals.every(q => q.done);
+  // the news appears under the list of goals
+  const gb = $('goals').getBoundingClientRect(), x0 = gb.left + 132, y0 = Math.max(120, gb.bottom) - 18;
+  play('upgrade', true); buzz([20, 40, 20]);
+  setTimeout(() => floatText('Goal met · Mission Control', ['Finer course fix uplinked', x > 0.05 ? '+' + fT(x) + ' propellant saved on arrival' : 'Tank already full'], Math.max(12, x0 - 120), y0 + 30, false), 700);
+  if (all && tr.goals.length > 1) {
+    tr.tip = 1;
+    const m = MINES[tr.to], x2 = m ? 0 : burnTrim(tr);
+    setTimeout(() => floatText('Every goal met', m ? ['Orbiter map of ' + BODIES[tr.to].name + ' uplinked', 'One prospecting site already found'] : ['Extra tracking time', '+' + fT(x2) + ' propellant saved'], Math.max(12, x0 - 120), y0 + 30, false), 3300);
+  }
+  renderGoals(); showGoals(5000); updateHUD(true);
+}
+
+// ---------- prospecting: mining the world you orbit, in its 3D view ----------
+// Turn the world under the scanner at the centre of the view: the signal grows as a site comes under it. A site
+// that has been found can be worked: a drone goes down, digs for 5 to 30 seconds and comes back with a load.
+const DRONES = 2, SCAN_DEG = 9;
+const mineOf = id => (S.mine[id] = S.mine[id] || { f: {}, j: {} });
+const siteDir = s => { const a = s.la * Math.PI / 180, o = s.lo * Math.PI / 180; return [Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)]; };
+const mineHere = () => !S.trip && S.visited.length >= 2 && MINES[S.loc] ? MINES[S.loc] : null;
+const mineOn = () => view.mode === 'viewer' && view.id === S.loc && !!mineHere();
+const RES_NAME = { ice: 'water ice', metal: 'metal', rare: 'rare metals', prop: 'propellant' };
+const fRes = (r, x) => (r === 'rare' ? fKg(x) : fT(x)) + ' ' + RES_NAME[r];
+// a drone's dig: 5 to 30 seconds. Each site's m (its old time in minutes) still says which are slow;
+// the load shrinks with the shorter wait, so mining earns a little more per minute than before, not ten times more
+const digSecs = s => Math.round(5 + clamp((s.m - 1.5) / 2.5, 0, 1) * 25);
+function loadOf(s) {
+  const k = Math.sqrt(digSecs(s) / (s.m * 60));
+  if (s.r === 'prop') return UPG.tank.lv[S.lv.tank - 1].cap * 0.06 * s.k * Math.max(0.5, k * 1.6);
+  return Math.max(s.k * 0.8 * goodCatch()[s.r], s.k * 0.03 * avgCost()[s.r]) * k;
+}
+// jobs saved before the change finish within 30 seconds too
+const jobDur = j => Math.min(j.dur, 30000);
+const jobReady = j => Date.now() >= j.t0 + jobDur(j);
+const mine = { hold: 0, tick: 0, sel: -1, key: '', sig: 0, moved: -9, py: 0, pp: 0, marks: [], note: '' };
+// the world's own frame in the viewer, exactly as it is drawn
+function mineM() {
+  const V = M3.mul(view.C0, M3.tr(camRot(view.pitch, view.yaw)));
+  return M3.mul(M3.mul(M3.Ry(view.spin), heroBase(view.id)), V);
+}
+function mineOpen() {
+  const on = mineOn(), box = $('mnMarks');
+  $('mine').hidden = !on; $('mnRet').hidden = !on; box.innerHTML = ''; mine.marks = []; mine.key = ''; mine.sel = -1; mine.hold = 0; mine.note = '';
+  if (!on) return;
+  const def = MINES[view.id], st = mineOf(view.id);
+  def.sites.forEach((s, i) => {
+    const b = document.createElement('button'); b.className = 'mk hid'; b.innerHTML = `<i></i><b>${esc(s.n)}</b>`;
+    b.setAttribute('aria-label', s.n);
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.onclick = e => { e.stopPropagation(); mine.sel = i; mine.note = ''; sfx.tap(); };
+    box.appendChild(b); mine.marks.push(b);
+  });
+  // a load that is ready is shown first
+  const r = def.sites.findIndex((s, i) => st.j[i] && jobReady(st.j[i]));
+  mine.sel = r >= 0 ? r : def.sites.findIndex((s, i) => st.f[i]);
+  if (!S.hints.mine2) { S.hints.mine2 = 1; }
+}
+function foundSite(i, quiet) {
+  const st = mineOf(view.id), s = MINES[view.id].sites[i];
+  st.f[i] = 1; mine.hold = 0; mine.sel = i; mine.note = 'Site found';
+  if (!quiet) { play('upgrade', true); buzz([20, 40, 60]); }
+  save();
+}
+function mineSend(i) {
+  const def = MINES[view.id], st = mineOf(view.id), s = def.sites[i];
+  if (st.j[i] || Object.keys(st.j).length >= DRONES) return;
+  st.j[i] = { t0: Date.now(), dur: digSecs(s) * 1000, amt: loadOf(s), r: s.r };
+  mine.note = ''; play('shoot'); buzz(14); save();
+}
+function mineCollect(id, i, quiet) {
+  const st = mineOf(id), j = st.j[i]; if (!j || !jobReady(j)) return 0;
+  let got = j.amt;
+  if (j.r === 'prop') {
+    got = Math.min(j.amt, UPG.tank.lv[S.lv.tank - 1].cap - S.res.prop);
+    if (got < 0.05) { if (!quiet) mine.note = 'Tank full: the load waits for you'; return 0; }
+    S.res.prop += got;
+  } else S.res[j.r] += got;
+  delete st.j[i]; S.mined = (S.mined || 0) + 1;
+  if (!quiet) { mine.note = 'Collected · +' + fRes(j.r, got); play('grab'); buzz([12, 40, 22]); }
+  updateHUD(true); save();
+  return got;
+}
+// leaving: loads that are ready come along, drones still at work are called back
+function recallDrones() {
+  const id = S.loc, st = S.mine[id]; if (!st || !MINES[id]) return;
+  let lost = 0;
+  for (const i of Object.keys(st.j)) { if (!mineCollect(id, i, true)) lost++; }
+  st.j = {};
+  if (lost) toast(MINE_HOW[MINES[id].how].units.replace(/^./, c => c.toUpperCase()) + ' called back', false);
+}
+function mineStep(dt) {
+  if (!mineOn() || vt.dir !== 0 || vt.k < 1) return;
+  const def = MINES[view.id], how = MINE_HOW[def.how], st = mineOf(view.id), M = mineM(), Mt = M3.tr(M), bc = M3.mv(M, [0, 0, 1]), Rz = view.R * view.zoom;
+  if (view.yaw !== mine.py || view.pitch !== mine.pp) { mine.py = view.yaw; mine.pp = view.pitch; mine.moved = t; }
+  let best = 0, near = -1, found = 0;
+  def.sites.forEach((s, i) => {
+    const b = siteDir(s), mk = mine.marks[i];
+    if (st.f[i]) found++;
+    else { const ang = Math.acos(clamp(vdot(b, bc), -1, 1)) * 180 / Math.PI, sg = clamp(1 - (ang - SCAN_DEG) / 70, 0, 1); if (sg > best) { best = sg; near = i; } }
+    if (!mk) return;
+    const n = M3.mv(Mt, b), vis = !!st.f[i] && n[2] > 0.06, j = st.j[i];
+    mk.className = 'mk' + (vis ? '' : ' hid') + (i === mine.sel ? ' sel' : '') + (j ? (jobReady(j) ? ' ready' : ' work') : '');
+    if (vis) mk.style.transform = `translate(${(view.x + n[0] * Rz).toFixed(1)}px,${(view.y - n[1] * Rz).toFixed(1)}px)`;
+    if (j && !jobReady(j)) mk.style.setProperty('--p', clamp((Date.now() - j.t0) / jobDur(j), 0, 1).toFixed(3));
+  });
+  mine.sig = best;
+  const all = found === def.sites.length;
+  if (near >= 0) {
+    if (best >= 0.999) { mine.hold += dt; if (mine.hold > 0.7) { foundSite(near); found++; } }
+    else mine.hold = Math.max(0, mine.hold - dt * 2);
+    mine.tick -= dt;
+    if (best > 0.1 && t - mine.moved < 1.2 && mine.tick <= 0) { sfx.tick(best > 0.85); mine.tick = lerp(0.8, 0.09, best * best); }
+  }
+  // the scanner's footprint, at the centre of the disc
+  const ret = $('mnRet'), rr = Math.max(14, Rz * Math.sin(SCAN_DEG * Math.PI / 180));
+  ret.hidden = all;
+  if (!all) { ret.style.transform = `translate(${view.x.toFixed(1)}px,${view.y.toFixed(1)}px)`; ret.style.setProperty('--r', rr.toFixed(1) + 'px'); ret.style.setProperty('--h', clamp(mine.hold / 0.7, 0, 1).toFixed(2)); ret.classList.toggle('hot', best > 0.85); }
+  // the panel
+  const busy = Object.keys(st.j).length, sel = mine.sel, s = sel >= 0 && st.f[sel] ? def.sites[sel] : null, j = s ? st.j[sel] : null;
+  const left = j ? Math.max(0, Math.ceil((j.t0 + jobDur(j) - Date.now()) / 1000)) : 0;
+  const key = [view.id, found, busy, sel, left, Math.round(best * 24), mine.note, Math.round(S.res.prop)].join();
+  if (key === mine.key) return;
+  mine.key = key;
+  $('mnKick').textContent = how.kick + ' · ' + found + ' of ' + def.sites.length + ' sites found';
+  $('mnStat').textContent = (DRONES - busy) + ' of ' + DRONES + ' ' + how.units + ' free';
+  $('mnScan').hidden = all;
+  $('mnBar').style.transform = `scaleX(${best.toFixed(3)})`;
+  $('mnTxt').textContent = best >= 0.999 ? 'Hold still…' : best > 0.85 ? 'Very strong' : best > 0.6 ? 'Strong' : best > 0.3 ? 'Faint' : 'No signal';
+  $('mnSite').hidden = !s;
+  $('mnHelp').hidden = !!s;
+  if (!s) $('mnHelp').textContent = (found ? 'Tap a marker to work a site. ' : '') + (all ? '' : 'Drag to turn the world under the ring: the signal grows as a site comes under it. ') + (how.note || '');
+  else {
+    $('mnName').textContent = s.n;
+    $('mnRes').textContent = 'Yields ' + RES_NAME[s.r] + ' · about ' + fRes(s.r, j ? j.amt : loadOf(s)).replace(' ' + RES_NAME[s.r], '') + ' a load · ' + digSecs(s) + ' s';
+    $('mnFact').textContent = s.f;
+    const b = $('mnGo');
+    if (!j) { b.disabled = busy >= DRONES; b.textContent = busy >= DRONES ? 'Both ' + how.units + ' are busy' : how.send; b.className = 'btn'; }
+    else if (jobReady(j)) { b.disabled = false; b.textContent = 'Collect · +' + fRes(j.r, j.amt); b.className = 'btn pulse'; }
+    else { b.disabled = true; b.textContent = how.busy + ' · ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ' left'; b.className = 'btn'; }
+  }
+  $('mnNote').textContent = mine.note; $('mnNote').hidden = !mine.note;
+}
+
+// ---------- letters from home (they travel at the speed of light) ----------
+const lightDelay = au => Math.max(1.3, Math.abs(au - 1) * 499) * 1000;
+function queueMsg(list, au) {
+  const now = Date.now();
+  list.forEach((m, i) => { S.msg.sent[m.id] = 1; S.msg.got.push({ id: m.id, s: now, at: now + lightDelay(au) + i * 5000, day: Math.floor(missionDay()) + 1, read: false, n: false }); });
+}
+const queueFor = (on, au) => queueMsg(MESSAGES.filter(m => m.on === on && !S.msg.sent[m.id]), au);
+function checkMsgs() {
+  const now = Date.now();
+  let got = 0;
+  for (const g of S.msg.got) if (!g.n && g.at <= now) { g.n = true; got++; if (S.started) { const m = MESSAGES.find(x => x.id === g.id); toast('New letter · ' + m.from); } }
+  if (got && S.started) play('msg');
+  const unread = S.msg.got.filter(g => g.at <= now && !g.read).length;
+  unreadN = unread; $('badge').textContent = unread; $('badge').hidden = !unread; syncDots();
+  if (!$('sheetMsg').hidden) renderMsgs();
+}
+function renderMsgs() {
+  const now = Date.now();
+  const got = S.msg.got.slice().sort((a, b) => b.at - a.at);
+  const inc = got.filter(g => g.at > now), del = got.filter(g => g.at <= now);
+  const h = inc.map(g => {
+    const k = g.s ? clamp((now - g.s) / (g.at - g.s), 0, 1) : 0.5;
+    return `<div class="incoming"><b>Incoming signal</b>Travelling at the speed of light · arrives in ${fWait(g.at - now)}<div class="sig"><u style="width:${(k * 100).toFixed(1)}%"></u></div></div>`;
+  }).join('') +
+    del.map(g => { const m = MESSAGES.find(x => x.id === g.id); return `<article class="letter${g.read ? '' : ' new'}"><p class="lh">${esc(m.from)}<span>${g.sent ? 'Sent ' + esc(g.sent) : 'Day ' + nf(g.day, 0)}</span></p><p>${esc(m.t)}</p></article>`; }).join('') +
+    (got.length ? '' : '<p class="note">No letters yet.</p>') +
+    '<p class="note">Radio signals travel at the speed of light: from Mars they take minutes to reach you, from Neptune about four hours. Here the wait is real.</p>';
+  setHTML($('msgList'), h);
+  del.forEach(g => { g.read = true; });
+  $('badge').hidden = true; unreadN = 0; syncDots();
+}
+
+// ---------- travel ----------
+const unlocked = id => { const b = BODIES[id], by = [].concat(b.by || []); return (!b.v2 || S.vol2) && (!by.length || by.some(x => S.visited.includes(x))); };
+function check(id) {
+  const pl = plan(S, S.loc, id, UPG), b = BODIES[id];
+  const shieldOk = S.lv.shield >= b.rad;
+  const opts = pl.opts.map(o => {
+    const why = [];
+    if (!shieldOk) why.push('shield');
+    if (!o.okTank) why.push('tank'); else if (!o.ok) why.push('prop');
+    return { ...o, why, go: why.length === 0 };
+  });
+  return { pl, opts, shieldOk };
+}
+const WHY = { shield: 'Shields too weak', tank: 'Tank too small', prop: 'Not enough propellant' };
+// To the stars: the engine sets the shape of the trip; it needs a full tank and shields for the dust.
+// Age does not stop you: the map only says when the trip would outlast a human life.
+const WHY2 = { engine: 'Needs a fusion drive', shield: 'Shields too weak', fill: 'The tank must be full' };
+function starCheck(id) {
+  const dv = drive(S.lv.eng), d = lyBetween(S.loc, id), cap = UPG.tank.lv[S.lv.tank - 1].cap;
+  const pr = dv ? profile(dv, d) : null, why = [];
+  const need = !dv || dv.kind === 'f' ? 18 : dv.cap ? 19 : 20;
+  if (!dv) why.push('engine');
+  if (S.lv.shield < need) why.push('shield');
+  if (S.res.prop < cap - 0.05) why.push('fill');
+  const ageA = ageNow() + (pr ? pr.tau : 0);
+  return { d, dv, pr, need, cap, why, go: !why.length, ageA };
+}
+function departStar(to) {
+  if (S.trip) return;
+  const c = starCheck(to); if (!c.go) return;
+  recallDrones(); endStreak(true);
+  const op = leaveOutpost();
+  S.res.prop = 0; // the whole tank, burnt on the way out and on the way in
+  const days = c.pr.tau * 365.25;
+  const m0 = skyMat();
+  S.trip = { from: S.loc, to, t0: Date.now(), dur: playSeconds(days) * 1000, days, kind: 'star', star: 1, pr: c.pr, eng: c.dv.name, dist: c.d * 9.4607e12, use: c.cap, m0 };
+  const turn = 0.08 + rnd() * 0.12;
+  S.skyOff = (S.skyOff + turn) % 1; skyTurn = { d: turn, t0: t };
+  rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
+  closeSheets(); closeHangar(true);
+  play('depart'); fx.shake = 1;
+  if (!S.hints.rel) { S.hints.rel = 1; hint('Near the speed of light the stars crowd ahead of you, bluer, and fade behind you. Your clock runs slower than Earth\u2019s.', 9000); }
+  save(); updateHUD(true);
+}
+// letters waiting at another star: the latest to catch up with you left Earth years before you got here
+function queueHere(on) {
+  const now = Date.now(), b = BODIES[on];
+  MESSAGES.filter(m => m.on === on && !S.msg.sent[m.id]).forEach((m, i) => {
+    S.msg.sent[m.id] = 1;
+    S.msg.got.push({ id: m.id, s: now, at: now + 2500 + i * 4000, day: Math.floor(missionDay()) + 1, read: false, n: false, sent: fYear(S.born, earthDays() - b.ly * 365.25) });
+  });
+}
+function depart(to, kind) {
+  if (S.trip) return;
+  const c = check(to), o = c.opts.find(x => x.kind === kind);
+  if (!o || !o.go) return;
+  recallDrones();
+  const op = leaveOutpost();
+  S.res.prop = Math.max(0, S.res.prop - o.use);
+  const secs = playSeconds(o.days);
+  S.trip = { from: S.loc, to, t0: Date.now(), dur: secs * 1000, days: o.days, kind, dv: o.dv, dist: o.dist, use: o.use };
+  S.trip.goals = makeGoals(secs, region());
+  hazT = S.trip.goals.some(g => g.k === 'deflect') ? 16 + rnd() * 14 : hazGap() * 0.6;
+  endStreak(true); renderGoals(); showGoals(9000);
+  const turn = 0.08 + rnd() * 0.12;
+  S.skyOff = (S.skyOff + turn) % 1; skyTurn = { d: turn, t0: t };
+  rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
+  if (!storm.phase) storm.next = Math.min(storm.next, 12 + rnd() * 13);
+  closeSheets(); closeHangar(true);
+  play('depart'); fx.shake = 1;
+  if (!S.hints.tap) hint('Tap an asteroid: the harpoon aims ahead of it. Drag to look around the ship.');
+  else if (op.now > op.was) hint('Outpost left behind. Legacy ' + op.now + '%: every module now makes ' + op.now + '% more.', 6000);
+  save(); updateHUD(true);
+}
+function arrive() {
+  const tr = S.trip;
+  if (tr.star) { S.skyM = skyMat(); if (isDeep(tr.to)) S.obsFix = obsNow(); S.ex = (S.ex || 0) + tr.pr.te * 365.25 - tr.days; S.ly = (S.ly || 0) + tr.pr.d; }
+  S.days += tr.days; S.loc = tr.to; S.trip = null;
+  if (!S.visited.includes(tr.to)) S.visited.push(tr.to);
+  if (tr.to === 'heliopausa') S.vol2 = true;
+  // every goal met: Mission Control's map shows one prospecting site
+  if (tr.tip && MINES[tr.to]) { const st = mineOf(tr.to), i = MINES[tr.to].sites.findIndex((q, j) => !st.f[j]); if (i >= 0) st.f[i] = 1; }
+  hazT = hazGap();
+  if (isV2(tr.to)) queueHere(tr.to); else queueFor(tr.to, auOf(tr.to));
+  closeHangar(true); menu(false);
+  play('arrive'); hint('');
+  showCard(tr.to, tr);
+  save(); updateHUD(true);
+  prefetch();
+}
+function prefetch() {
+  if (!R) return;
+  const ids = new Set();
+  const add = id => { if (LOOK[id]) ids.add(id); const b = BODIES[id]; if (b.kind === 'moon') ids.add(b.parent); };
+  add(S.loc); if (S.trip) add(S.trip.to);
+  ORDER.forEach(id => { if (id !== S.loc && unlocked(id) && !S.visited.includes(id)) add(id); });
+  if (S.vol2) VOL2.forEach(id => { if (id !== S.loc && unlocked(id) && !S.visited.includes(id)) add(id); });
+  [...ids].slice(0, 6).forEach((id, i) => R.want(id, i < 2));
+}
+
+// ---------- loop ----------
+let last = performance.now(), hudT = 0, msgT = 0, slow = 0;
+function update(dt) {
+  t += dt;
+  stepViewerMove(dt);
+  mineStep(dt);
+  if (S.trip && tripP() >= 1) arrive();
+  const tl = targetLight();
+  L = norm(L.map((x, i) => lerp(x, tl[i], Math.min(1, dt * 1.5))));
+  S.skyOff = (S.skyOff + dt * (S.trip ? 0.0009 : 0.00025)) % 1;
+  hang.z = clamp(hang.z + (hang.open ? dt : -dt) / 0.5, 0, 1);
+  $('hCallouts').classList.toggle('show', hang.open && hang.z >= 1);
+  camStep(dt);
+  // the modules at work
+  if (S.started) { const pr = prodRate() * dt; S.res.metal += pr; S.life += pr; }
+  cometStep(dt);
+  // electrolysis: ice -> hydrogen and oxygen propellant
+  const tk = UPG.tank.lv[S.lv.tank - 1];
+  if (S.res.prop < tk.cap && S.res.ice > 0) {
+    const m = Math.min(S.res.ice, tk.cap - S.res.prop, dt * Math.max(2, tk.cap * 0.06) * tk.ref); S.res.ice -= m; S.res.prop += m;
+  }
+  // grit drifting past; it wraps around a box that travels with the ship
+  const dv = dustV(), D = d0(), T = shipT();
+  for (const d of dust) {
+    d.p = vadd(d.p, vsc(dv, dt));
+    if (d.p[0] < T[0] - 2.6 * D || d.p[0] > T[0] + 2.6 * D) Object.assign(d, newDust(false), d.p[0] > T[0] ? { p: [T[0] - 2.6 * D, d.p[1], d.p[2]] } : {});
+  }
+  for (const o of rocks) if (o.mesh && o.mesh.userData.axis) o.mesh.rotateOnAxis(o.mesh.userData.axis, o.vr * dt);
+  if (!S.started) return;
+  // encounters
+  const reg = region(), rate = REGIONS[reg].rate * (S.trip ? 1 : 0.6);
+  spawnT -= dt;
+  if (spawnT <= 0) { if (rocks.length < 14 && !modal() && storm.phase !== 'on') spawnRock(reg); spawnT = -Math.log(1 - rnd()) / rate; }
+  stormUpdate(dt);
+  hazardStep(dt);
+  // automatic capture: the nearest rock within reach
+  const g = grabLv();
+  if (g.auto && ship) {
+    autoT -= dt;
+    if (autoT <= 0) {
+      const from = tipW(0);
+      const c = rocks.filter(o => o.state === 'free' && !o.photo && !o.haz && o.type !== 'rubble' && !o.split && vlen(vsub(o.p, from)) < range()).sort((a, b) => vlen(vsub(a.p, from)) - vlen(vsub(b.p, from)))[0];
+      if (c && !modal()) { launch(c, true); autoT = g.auto * bon.auto; } else autoT = 0.5;
+    }
+  }
+  for (const o of rocks) {
+    o.age = (o.age || 0) + dt;
+    if (o.state === 'free' || o.state === 'target') {
+      // scattered pieces settle back into the drift
+      if (o.vb) { const k = Math.min(1, dt * 0.35); o.v = vadd(o.v, vsc(vsub(o.vb, o.v), k)); }
+      if (o.scale < 1) o.scale = Math.min(1, o.scale + dt * 1.5);
+      o.p = vadd(o.p, vsc(o.v, dt));
+    }
+  }
+  pruneRocks(o => o.state === 'reel' || o.state === 'target' || (o.p[0] > T[0] - 7 * D && vlen(vsub(o.p, T)) < 11 * D && o.age < 150));
+  for (const g of sdust) { g.p = vadd(g.p, vsc(g.v, dt)); g.age += dt; }
+  sdust = sdust.filter(g => g.age < g.life);
+  // tethers
+  if (ship) {
+    const hs = hSpeed();
+    for (const q of tethers) {
+      const o = q.rock, tp = tipW(q.tip);
+      if (q.phase === 'shoot' && q.auto) {
+        // automatic tethers home in on their target
+        const d = vsub(o.p, q.hp), l = vlen(d), step = hs * 1.4 * dt;
+        q.hp = l <= step + o.rad ? o.p.slice() : vadd(q.hp, vsc(d, step / l));
+        if (l <= step + o.rad) attach(q, o);
+        else if (o.state === 'gone' || !rocks.includes(o)) q.phase = 'done';
+      } else if (q.phase === 'shoot') {
+        const l0 = q.len; q.len += hs * dt;
+        const a = vadd(tp, vsc(q.u, l0)), b = vadd(tp, vsc(q.u, q.len));
+        let hit = null, hd = 1e9;
+        for (const r of rocks) {
+          if (r.state !== 'free' || (r.photo && r.shot)) continue;
+          // the rock it was aimed at is caught a little more generously
+          const d = segDist3(r.p, a, b) - r.rad * 0.9 - (r === q.lock ? 0.6 + r.rad * 0.6 : 0.35);
+          if (d < 0 && d < hd) { hit = r; hd = d; }
+        }
+        if (hit) { if (hit.photo) sample(q, hit); else if (hit.haz) deflect(q, hit); else attach(q, hit); }
+        else if (q.len >= q.max) q.phase = 'miss';
+      } else if (q.phase === 'core') {
+        // the harpoon holds on for a moment while it cuts, then lets go and comes home with the core
+        q.k += dt / 0.7;
+        if (q.k >= 1) {
+          const d = vsub(o.p, tp), l = vlen(d) || 1;
+          q.phase = 'miss'; q.len = l; q.u = vsc(d, 1 / l); q.coreRock = o; q.rock = null; q.slow = 1;
+        }
+      } else if (q.phase === 'miss') {
+        q.len -= (q.slow ? 0.8 : 1.8) * hs * dt;
+        if (q.len <= 0) { q.phase = 'done'; if (q.coreRock) coreHome(q); }
+      } else if (q.phase === 'reel') {
+        let e;
+        if (q.heavy) { q.k += dt / q.dur; q.ten = Math.max(0, q.ten - 0.5 * dt); e = ease(Math.min(1, q.k)); }
+        else { q.k += dt / 0.8; e = q.k * q.k; }
+        o.p = vadd(q.p0, vsc(vsub(tp, q.p0), Math.min(1, e)));
+        // grains shake loose on the way in
+        if (o.z > 0.3 && rnd() < dt * 16) parts.push({ x: o.x + (rnd() - 0.5) * o.r, y: o.y + (rnd() - 0.5) * o.r, vx: (rnd() - 0.5) * 30, vy: (rnd() - 0.5) * 30, t: 0, life: 0.35 + rnd() * 0.4, s: 1.5, col: F.CREAM });
+        o.scale = 1 - 0.75 * Math.min(1, e);
+        if (q.k >= 1) { q.phase = 'done'; o.state = 'gone'; capture(o, q.tip, q.auto); }
+      }
+    }
+  }
+  tethers = tethers.filter(q => q.phase !== 'done');
+  pruneRocks(o => o.state !== 'gone');
+  // particles; in orbit some fly down to the resources
+  const bot = parts.some(p => p.fly != null && !p.hold) ? $('cMetal').getBoundingClientRect() : null, sr = ship && parts.some(p => p.hold) ? shipRect() : null;
+  for (const p of parts) {
+    p.t += dt;
+    if (p.fly != null && (p.hold ? sr : bot)) {
+      const k = clamp((p.t - p.fly * 0.03) / p.life, 0, 1), e = k * k;
+      if (p.sx == null) { p.sx = p.x + (rnd() - 0.5) * 40; p.sy = p.y + (rnd() - 0.5) * 40; }
+      const tx = p.hold ? (sr[0] + sr[2]) / 2 + (p.fly - 4) * 3 : (bot.left + bot.right) / 2 + (p.fly - 4) * 6, ty = p.hold ? (sr[1] + sr[3]) / 2 : bot.bottom - 6;
+      p.x = lerp(p.sx, tx, e); p.y = lerp(p.sy, ty, e) - Math.sin(k * 3.14) * (p.hold ? 18 : 40);
+    } else { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.97; p.vy *= 0.97; }
+  }
+  parts = parts.filter(p => p.t < p.life);
+  streakStep();
+  fx.shake = Math.max(0, fx.shake - dt * 0.6);
+  fx.flash = Math.max(0, fx.flash - dt * 3);
+  for (const a of aims) a.t += dt;
+  aims = aims.filter(a => a.T ? a.t < a.T + 0.3 && tethers.some(q => q.lock === a.o && q.phase === 'shoot') : a.t < 0.6);
+  // a letter on long trips
+  if (S.trip && !S.trip.star && !S.trip.msg && tripP() > 0.4) {
+    S.trip.msg = 1;
+    const m = MESSAGES.find(x => x.on === 'trip' && !S.msg.sent[x.id] && missionDay() >= (x.minDays || 0));
+    if (m && S.trip.days > 20) queueMsg([m], sunAU());
+  }
+  hudT -= dt;
+  if (hudT <= 0) { updateHUD(false); setMood(moodNow(), !!S.trip, sunAU()); radioTick(); hudT = 0.25; }
+  msgT -= dt; if (msgT <= 0) { checkMsgs(); msgT = 1; }
+  if (Math.floor(t / 5) !== Math.floor((t - dt) / 5)) save();
+}
+
+// the planets and the Sun are placed for the usual camera; when the camera turns, they move across the sky with it
+function reproj(x, y) {
+  const c = comp().ship, v = M3.mv(CV.rel, vnorm([x - c[0], -(y - c[1]), -focal()]));
+  if (v[2] > -0.05) return null;
+  return [CV.cx + CV.f * v[0] / -v[2], CV.cy - CV.f * v[1] / -v[2]];
+}
+function shownPoses() {
+  const out = [], V = M3.tr(CV.rel);
+  for (const p of poses()) { const s = reproj(p.x, p.y); if (s) out.push({ ...p, x: s[0], y: s[1], V }); }
+  return out;
+}
+const SPOT = '700 10px "Space Mono", monospace';
+// dust and stream grit, projected; a speck behind the ship is hidden by it
+function drawGrit(a) {
+  const ctx = F.getCtx(), r = shipRect(), sd = proj(shipT())[2], tr = !!S.trip, dv = dustV(), D = d0();
+  ctx.fillStyle = F.CREAM; ctx.strokeStyle = F.CREAM;
+  const one = (p, al, v, blur) => {
+    const s = proj(p); if (!(s[2] > 0.5) || s[0] < -30 || s[0] > W + 30 || s[1] < -30 || s[1] > H + 30) return;
+    if (s[2] > sd && s[0] > r[0] && s[0] < r[2] && s[1] > r[1] && s[1] < r[3]) return;
+    const near = D / s[2];
+    ctx.globalAlpha = al * a * clamp(near, 0.25, 1);
+    if (blur) { const e = proj(vsub(p, vsc(v, blur))); if (e[2] > 0.5) { ctx.lineWidth = near > 1.2 ? 1.6 : 1; ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(e[0], e[1]); ctx.stroke(); return; } }
+    const z = near > 1.2 ? 2 : 1.2; ctx.fillRect(s[0], s[1], z, z);
+  };
+  for (const d of dust) one(d.p, d.a, dv, tr ? 0.09 : 0);
+  for (const g of sdust) one(g.p, g.a, g.v, 0.07);
+  ctx.globalAlpha = 1;
+}
+// Volume II: where the galaxies sit, fixed to the ship like the planets (directions in the sky's frame)
+function deepDirs(kind) {
+  const Ct = M3.tr(camRot(P0, 0)), f = focal();
+  const dirAt = (sx, sy) => norm(M3.mv(Ct, norm([(sx - CV.cx) / f, (CV.cy - sy) / f, -1])));
+  const up = norm(M3.mv(Ct, [0, 1, 0])), right = norm(M3.mv(Ct, [1, 0, 0]));
+  const perp = (v, a) => norm(vsub(v, vsc(a, vdot(a, v))));
+  const n = noseAt();   // straight ahead, like the planets
+  if (kind === 1) { const A = dirAt(n.x, n.y); return [A, perp(vadd(up, vsc(right, 0.35)), A)]; }
+  const A = dirAt(n.x, n.y);
+  const B = norm(vadd(vsc(A, -1), vadd(vsc(up, 0.25), vsc(right, -0.5))));
+  return [A, norm(vadd(vsc(A, -0.55), vadd(vsc(up, 0.8), vsc(right, -0.25)))), B, norm(vadd(vsc(B, -0.6), vsc(up, 0.7)))];
+}
+// the way the ship flies (+x in the 3D world), in the sky's frame: for the light-speed effects
+const velW = () => norm(M3.mv(M3.tr(camRot(P0, 0)), M3.mv(Q0, [1, 0, 0])));
+function skyDraw(cam, gSky, tint, gStars, beta) {
+  const dp = deepNow(), sk = skyFrame(cam);
+  R.setObs(obsNow());
+  R.setMotion(sk(velW()), beta || 0);
+  R.drawSky(cam, gSky * lerp(1, dp.kind === 1 ? 0.3 : 0, dp.g), tint);
+  R.drawStars(cam, gStars * lerp(1, dp.kind === 1 ? 1.1 : 0.12, dp.g));
+  if (dp.g > 0) R.drawDeep(cam, dp.kind, dp.g, ...deepDirs(dp.kind).map(sk));
+  starGlows(cam, 1);
+}
+// directions in the 3D world, turned back onto the sky's own frame (cam.M turns the whole sky)
+const skyFrame = cam => { const Mt = cam.M ? M3.tr(cam.M) : null; return v => Mt ? M3.mv(Mt, v) : v; };
+
+// ---------- the real sky ----------
+// The stars are the real ones, at their real distances (catalog.js), so the sky changes as the ship moves among them.
+// Where a place is among the stars (light-years, on the sky map): the Sun and its planets at the centre.
+const PX = id => isV2(id) ? skyOfEq(starXYZ(id)) : [0, 0, 0];
+const tripF = () => { const tr = S.trip; return tr.pr.d > 0 ? clamp(distAt(tr.pr, tripP()) / tr.pr.d, 0, 1) : 1; };
+// Thousands of light-years out, the catalogue's stars are all far behind; the ones around you would be others,
+// so on the way to the galaxies the stars stop moving after the first 40 light-years and stand in for them.
+const isDeep = id => !!(BODIES[id] && BODIES[id].deep);
+function obsNow() {
+  if (!S.trip) return isDeep(S.loc) ? S.obsFix || [0, 0, 0] : PX(S.loc);
+  if (!S.trip.star) return [0, 0, 0];
+  const tr = S.trip, a = PX(tr.from), b = PX(tr.to), f = tripF();
+  if (isDeep(tr.from)) return S.obsFix || [0, 0, 0];
+  const o = a.map((x, i) => lerp(x, b[i], f));
+  if (!isDeep(tr.to)) return o;
+  const d = vsub(o, a), l = vlen(d);
+  return l > 40 ? vadd(a, vsc(d, 40 / l)) : o;
+}
+// a direction on the sky map, in the 3D world before the sky's turn (the same steps as the star shader)
+function skyW(s0, lon) {
+  const c = Math.cos(lon), sn = Math.sin(lon);
+  const x = s0[0] * c + s0[1] * sn, y = -s0[0] * sn + s0[1] * c;
+  return [-x, s0[2], -y];
+}
+// the smallest turn that takes direction a onto direction b (rows)
+function rotTo(a, b) {
+  const v = vcross(a, b), c = vdot(a, b);
+  if (c < -0.9999) {
+    const ax = vnorm(Math.abs(a[0]) < 0.9 ? vcross(a, [1, 0, 0]) : vcross(a, [0, 1, 0]));
+    return [0, 1, 2].map(i => [0, 1, 2].map(j => 2 * ax[i] * ax[j] - (i === j ? 1 : 0)));
+  }
+  const k = 1 / (1 + c);
+  return [[v[0] * v[0] * k + c, v[0] * v[1] * k - v[2], v[0] * v[2] * k + v[1]],
+          [v[1] * v[0] * k + v[2], v[1] * v[1] * k + c, v[1] * v[2] * k - v[0]],
+          [v[2] * v[0] * k - v[1], v[2] * v[1] * k + v[0], v[2] * v[2] * k + c]];
+}
+// turns as quaternions, to blend two of them smoothly however far apart
+function quatOf(m) {
+  const tr = m[0][0] + m[1][1] + m[2][2];
+  let q;
+  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; q = [s / 4, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]; }
+  else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const s = Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]) * 2; q = [(m[2][1] - m[1][2]) / s, s / 4, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s]; }
+  else if (m[1][1] > m[2][2]) { const s = Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]) * 2; q = [(m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, s / 4, (m[1][2] + m[2][1]) / s]; }
+  else { const s = Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]) * 2; q = [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, s / 4]; }
+  return q;
+}
+function matOf(q) {
+  const [w, x, y, z] = q;
+  return [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+          [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+          [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+}
+function slerpRot(A, B, e) {
+  const a = quatOf(A); let b = quatOf(B);
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) { b = b.map(x => -x); d = -d; }
+  let q;
+  if (d > 0.9995) q = a.map((x, i) => lerp(x, b[i], e));
+  else { const th = Math.acos(d), s = Math.sin(th); q = a.map((x, i) => (Math.sin((1 - e) * th) * x + Math.sin(e * th) * b[i]) / s); }
+  const l = Math.hypot(...q); return matOf(q.map(x => x / l));
+}
+const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+// Which way the whole sky faces. In the Solar System only its turn about the pole matters (null).
+// Heading for another star, the ship points at it: its real direction is straight ahead.
+function skyMat() {
+  if (!S.trip) return isV2(S.loc) ? S.skyM || null : null;
+  if (!S.trip.star) return null;
+  const tr = S.trip, u = vnorm(vsub(PX(tr.to), PX(tr.from)));
+  const M1 = rotTo(skyW(u, 2 * Math.PI * (skyNow() - 0.25)), velW());
+  if (!skyTurn) return M1;
+  return slerpRot(tr.m0 || I3, M1, ease(clamp((t - skyTurn.t0) / 7, 0, 1)));
+}
+// Very bright stars get a glow: Alpha Centauri seen from Proxima, the Sun behind you as you leave it,
+// the star ahead as you get there. Magnitudes from each star's real distance from the ship.
+let NEAR = null;
+function nearStars() {
+  if (NEAR) return NEAR;
+  const B = brightStars(); NEAR = [];
+  for (let i = 0; i < N_BRIGHT; i++) { const o = i * 6, d = B[o + 3]; if (d < 60) NEAR.push({ p: [B[o] * d, B[o + 1] * d, B[o + 2] * d], d0: d, m: B[o + 4], col: kelvin(B[o + 5]) }); }
+  NEAR.push({ p: [0, 0, 0], d0: 32.616, m: 4.83, col: [1, 0.965, 0.92] });
+  for (const e of EXTRA) { const v = skyOfGal(e.l, e.b); NEAR.push({ p: v.map(x => x * e.ly), d0: e.ly, m: e.V, col: kelvin(e.K) }); }
+  return NEAR;
+}
+// leaving a star and reaching one, the Sun drawn beside the ship hands over to the star at its real place
+function compSun() {
+  const tr = S.trip; if (!tr || !tr.star) return 1;
+  const el = (Date.now() - tr.t0) / 1000, rem = tr.dur / 1000 - el;
+  return Math.max(1 - sstep(0, 2.5, el), 1 - sstep(0, 2.5, rem));
+}
+function starGlows(cam, k) {
+  if (!R || k <= 0) return;
+  const o = obsNow(), CM = cam.M ? M3.mul(cam.C, cam.M) : cam.C, tr = S.trip && S.trip.star ? S.trip : null;
+  const ends = tr ? [PX(tr.from), PX(tr.to)] : [], cs = compSun();
+  const b = betaNow(), vel = skyFrame(cam)(velW());
+  glowLog.length = 0;
+  for (const s of nearStars()) {
+    const q = vsub(s.p, o), d = vlen(q);
+    if (d < 1e-5) continue;
+    const m = s.m + 5 * Math.log10(d / s.d0);
+    if (m > -2) continue;
+    let w = skyW(vsc(q, 1 / d), cam.lon), D = 1;
+    if (b > 0.001) {
+      const c = vdot(w, vel), pp = vsub(w, vsc(vel, c)), pl = vlen(pp), co = (c + b) / (1 + b * c);
+      if (pl > 1e-5) w = vadd(vsc(vel, co), vsc(pp, Math.sqrt(Math.max(0, 1 - co * co)) / pl));
+      D = (1 + b * c) / Math.sqrt(1 - b * b);
+    }
+    const p = M3.mv(CM, w);
+    if (p[2] > -0.02) continue;
+    const x = cam.x + p[0] * cam.f / -p[2], y = cam.y - p[1] * cam.f / -p[2];
+    const au = Math.pow(10, (m + 26.74) / 5);                 // as bright as the Sun seen from this far (AU)
+    const inten = Math.max(clamp(0.05 * (-2 - m), 0, 0.45), au < 1e4 ? clamp(1.25 / Math.sqrt(au), 0, 1.5) : 0);
+    let f = k * clamp(D * D, 0, 3);
+    if (ends.some(e => vlen(vsub(e, s.p)) < 0.01)) f *= 1 - cs;
+    if (f <= 0.002) continue;
+    R.drawSun(x, y, 0, (20 + 70 / Math.sqrt(au)) * uiScale(), inten, s.col.map(c => c * f));
+    glowLog.push([Math.round(x), Math.round(y), +m.toFixed(2), +f.toFixed(2)]);
+  }
+}
+const glowLog = [];
+function render() {
+
+  const sl = sunNow(), au = sl.au;
+  const lg = clamp(Math.log10(au + 0.3) / 2, 0, 1);
+  const M = Math.max(W, H);
+  const sunX = W * 0.5 + L[0] * W * 0.62, sunY = H * 0.5 - L[1] * H * 0.75;
+  const hz = ease(hang.z);
+  const catOpen = !$('cat').hidden;
+  const moving = view.mode === 'viewer' && view.id && (vt.dir !== 0 || vt.k < 1);
+  artFrame(!!(view.id || catOpen));
+  if ((view.id || catOpen) && !moving) {
+    // catalogue and viewer: the sky, the Sun and the chosen world, seen by a camera that circles it
+    if (G) G.hide();
+    if (R && !R.isLost()) {
+      R.pump(64); R.begin();
+      let ok = true;
+      if (view.id) {
+        const C = camRot(view.pitch, view.yaw), V = M3.mul(view.C0, M3.tr(C));
+        const cam = { C, lon: view.lon, M: skyMat(), f: focal(), x: view.x, y: view.y };
+        R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
+        // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
+        const Lv = M3.mv(M3.tr(V), VIEW_L), vl = lightOf(view.id), sa = vl.au;
+        if (Lv[2] < -0.02 && !vl.none) {
+          const k = cam.f / -Lv[2];
+          R.drawSun(view.x + Lv[0] * k, view.y - Lv[1] * k, vl.disk * M, (26 + 70 / Math.sqrt(sa)) * uiScale(), clamp(1.25 / Math.sqrt(sa), 0.12, 1.5), vl.col);
+        }
+        drawCompanions(0, view.x, view.y, view.R * view.zoom, V, Lv, cam.f, 1);
+        ok = R.drawBody(view.id, view.x, view.y, view.R * view.zoom, { spin: view.spin, L: Lv, B: heroBase(view.id), expo: 1.0, V, lc: tintOf(vl.col) });
+        drawCompanions(1, view.x, view.y, view.R * view.zoom, V, Lv, cam.f, 1);
+      } else skyDraw(mainCam(), 0.9, [1, 1, 1], 0.9, 0);
+      R.finish(catOpen && !view.id ? 0.5 : 0);
+      $('vMsg').hidden = ok || $('viewer').hidden;
+    }
+    F.clear();
+    return;
+  }
+  const e = moving ? ease(vt.k) : 0;
+  const mapOpen = !!(MAP && !$('sheetMap').hidden);
+  if (R && !R.isLost()) {
+    R.pump(S.started ? 48 : 256);
+    R.begin();
+    // while moving to or from the viewer, e goes from 0 (game) to 1 (viewer)
+    const tint = [lerp(1.04, 0.9, lg), lerp(0.98, 0.96, lg), lerp(0.92, 1.1, lg)].map(x => lerp(x, 1, e));
+    let cam = mainCam(), V = null, Lv = null;
+    if (moving) {
+      const C = camRot(view.pitch, view.yaw);
+      V = M3.mul(view.C0, M3.tr(C)); Lv = M3.mv(M3.tr(V), VIEW_L);
+      cam = { C: blendRot(cam.C, C, e), lon: cam.lon + wrapPi(view.lon - cam.lon) * e, M: cam.M, f: cam.f, x: lerp(cam.x, view.x, e), y: lerp(cam.y, view.y, e) };
+    }
+    skyDraw(cam, lerp(0.85 + lg * 0.45, 0.9, e), tint, lerp(0.8 + lg * 0.4, 0.9, e), betaNow() * (1 - e));
+    const disk = sl.disk * M, sun = reproj(sunX, sunY);
+    const cs = compSun();
+    if (!mapOpen && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], disk, (26 + 70 / Math.sqrt(au)) * uiScale(), clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e), (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
+    const vl = moving ? lightOf(view.id) : null;
+    if (moving && Lv[2] < -0.02 && !vl.none) {
+      const sa = vl.au, k = cam.f / -Lv[2];
+      R.drawSun(cam.x + Lv[0] * k, cam.y - Lv[1] * k, vl.disk * M, (26 + 70 / Math.sqrt(sa)) * uiScale(), clamp(1.25 / Math.sqrt(sa), 0.12, 1.5) * e, vl.col);
+    }
+    const lc = tintOf(sl.col);
+    let hero = null;
+    const Lr = M3.mv(CV.rel, L), shown = shownPoses();
+    if (moving) hero = shown.find(p => p.id === view.id) || poses().find(p => p.id === view.id);
+    for (const p of shown) {
+      if (mapOpen) break;
+      if (moving && p.id === view.id) continue;
+      const v = VIEW[p.id] || { a0: 0 };
+      R.drawBody(p.id, p.x, p.y, p.R, { spin: v.a0 - t * 0.004 * (BODIES[p.id].spin || 1), L: Lr, tiltX: p.tx, roll: p.roll != null ? p.roll : 0.45 * (BODIES[p.id].tilt || 0) * Math.PI / 180, expo: 1.0, fade: 1 - e, V: p.V, lc });
+    }
+    // the chosen world flies to the middle of the screen and grows, turning to face the viewer's light
+    if (hero) {
+      const b = BODIES[hero.id], v = VIEW[hero.id] || { a0: 0 };
+      const hx = lerp(hero.x, view.x, e), hy = lerp(hero.y, view.y, e), hR = Math.exp(lerp(Math.log(hero.R), Math.log(view.R * view.zoom), e));
+      const cf = clamp((e - 0.45) / 0.55, 0, 1);
+      drawCompanions(0, hx, hy, hR, V, Lv, cam.f, cf);
+      const roll0 = hero.roll != null ? hero.roll : 0.45 * (b.tilt || 0) * Math.PI / 180, roll1 = 0.45 * (b.tilt || 0) * Math.PI / 180;
+      R.drawBody(hero.id, hx, hy, hR, {
+        spin: lerp(v.a0 - t * 0.004 * (b.spin || 1), view.spin, e), L: norm(Lr.map((x, i) => lerp(x, Lv[i], e))),
+        tiltX: lerp(hero.tx, view.tx, e), roll: lerp(roll0, roll1, e), expo: 1.0, V: hero.V ? blendRot(hero.V, V, e) : V, lc
+      });
+      drawCompanions(1, hx, hy, hR, V, Lv, cam.f, cf);
+    }
+    fgc.style.opacity = moving ? String(1 - e) : '';
+    R.finish(Math.max(hz * 0.7, MAP && !$('sheetMap').hidden ? 0.62 : 0));
+  }
+  g3c.style.opacity = moving ? String(1 - e) : '';
+  // ----- the ship and the rocks, in 3D -----
+  const ek = UPG.eng.lv[S.lv.eng - 1].kind;
+  let burn = 0;
+  if (S.trip) {
+    const el = Date.now() - S.trip.t0, rem = S.trip.t0 + S.trip.dur - Date.now();
+    if (ek === 'chem' || ek === 'ntr') burn = (el < 3500 ? 1 - el / 3500 * 0.4 : 0) + (rem < 3500 ? 0.9 : 0);
+    else burn = 0.55 * clamp(Math.min(el, rem) / 1500, 0, 1);
+  }
+  for (const o of rocks) { const s = proj(o.p); o.x = s[0]; o.y = s[1]; o.z = s[2]; o.r = s[2] > 0 ? o.rad * o.scale * CV.f / s[2] : 0; }
+  if (G && ship) {
+    G.setCam(CV.pos, CV.rows, CV.f, CV.cx, CV.cy);
+    // the Sun sits a little ahead of the ship in the usual view; the key light is swung toward the camera so
+    // the side you see first is lit, and fixed in the world, so circling round shows the night side
+    const Lk = norm([L[0], L[1], L[2] + 1.15]);
+    if (G.gfx() >= 1) {
+      // the world ahead lights the ship in its own colour; on a trip only as it gets close
+      const bc = BODY_COLOR[S.trip ? S.trip.to : S.loc] || [0.6, 0.6, 0.6], mx = Math.max(...bc);
+      G.setLight(M3.mv(M3.tr(Q0), Lk), [1, -0.12, 0.1], bc.map(x => 0.5 + 0.5 * x / mx), S.trip ? 0.3 * tripP() : 1.7);
+    } else G.setLight(M3.mv(M3.tr(Q0), Lk), M3.mv(M3.tr(Q0), norm([0.25, -1, 0.35])), [0.8, 0.72, 0.6], S.trip ? 0.12 : 0.35);
+    const sh = G.ship(); sh.position.y = bobY(); sh.rotation.x = Math.sin(t * 0.37) * 0.012;
+    G.setBurn(clamp(burn, 0, 1), ek);
+    if (ship.starSprite) ship.starSprite.visible = !!bon.star;
+    for (const o of rocks) if (o.mesh) {
+      o.mesh.position.set(o.p[0], o.p[1], o.p[2]); o.mesh.scale.setScalar(o.rad * o.scale);
+      // too close to the lens: out of the way
+      o.mesh.visible = o.z > o.rad * 1.2 + 0.5;
+    }
+    if (MAP && !$('sheetMap').hidden) { if (Math.random() < 0.1) MAP.grabMaps(); mapFit(); MAP.frame(); } else G.render({ rocks: hz < 0.6, t });
+  }
+  // ----- marks over them, in CSS pixels -----
+  F.clear();
+  if (mapOpen) return;
+  const ctx = F.getCtx();
+  if (fx.shake > 0) ctx.translate((rnd() - 0.5) * fx.shake * 4, (rnd() - 0.5) * fx.shake * 4);
+  const rockA = 1 - hz;
+  if (rockA > 0.02 && ship) {
+    drawGrit(rockA);
+    for (const o of rocks) {
+      if (!(o.z > 0.3)) continue;
+      if (o.photo) {
+        if (o.shot) { const k = t - o.shot; if (k < 1.2) F.brackets(o.x - o.r * 1.7, o.y - o.r * 1.7, o.x + o.r * 1.7, o.y + o.r * 1.7, 12, F.VERM, 2.2); }
+        else F.finder(o.x, o.y, o.r * 1.7 + Math.sin(t * 4) * 2, 0.85 * rockA, F.CREAM);
+      }
+      // no air out here, so nothing glows: the lines are only the blur of their speed
+      if (o.stream && o.state === 'free') {
+        const s2 = proj(vsub(o.p, vsc(o.v, 0.3))), dx = s2[0] - o.x, dy = s2[1] - o.y, l = Math.hypot(dx, dy);
+        if (l > 1) F.streak(o.x, o.y, dx / l, dy / l, Math.max(l * 1.6, o.r * 4), o.r * 0.42, 0.2 * rockA);
+      }
+      if (o.state === 'reel') F.drawRing(o.x, o.y, o.r, 1 - o.scale);
+    }
+    // the nearest rocks within reach get faint corner marks and their distance
+    if (!hudOff && S.started) {
+      const from = tipW(0), Rg = range();
+      const near = rocks.filter(o => o.state === 'free' && o.z > 0.3 && o.x > 0 && o.x < W && o.y > 0 && o.y < H && !o.photo)
+        .map(o => [o, vlen(vsub(o.p, from))]).filter(q => q[1] <= Rg).sort((a, b) => a[1] - b[1]).slice(0, 3);
+      ctx.font = SPOT; ctx.textBaseline = 'alphabetic';
+      for (const [o, d] of near) {
+        const s = Math.max(9, o.r * 1.25), col = o.spec ? TIERS[o.spec.tier].col : F.CREAM;
+        ctx.globalAlpha = 0.55 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 5, col, 1.2);
+        ctx.fillStyle = col; ctx.fillText(Math.round(d) + ' m', o.x + s + 4, o.y - s + 8);
+      }
+      ctx.globalAlpha = 1;
+    }
+    // big stones in a stream get red brackets
+    for (const o of rocks) if (o.big && o.state === 'free' && o.z > 0.3) { const s = Math.max(12, o.r * 1.4) + Math.sin(t * 6) * 2; ctx.globalAlpha = 0.85 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.6); ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.fillText('Big stone', o.x + s + 4, o.y - s + 8); ctx.globalAlpha = 1; }
+    if (hz <= 0) drawHazards(ctx, rockA);
+    if (hz <= 0) { drawEdgeMarks(rockA); if (S.started) drawRadiant(rockA); drawComet(rockA); } else edgeMarks = [];
+    // a locked shot: brackets on the rock, and the point where harpoon and rock will meet
+    for (const q of tethers) if (q.lock && q.phase === 'shoot' && q.lock.z > 0.3) { const o = q.lock, s = Math.max(12, o.r * 1.35); F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.8); }
+    for (const q of tethers) if (q.phase === 'reel' && q.heavy && q.rock.z > 0.3) F.gauge(q.rock.x, q.rock.y, q.rock.r + 14, q.ten, Math.min(1, q.k));
+    for (const a of aims) {
+      const s = proj(a.p); if (!(s[2] > 0.3)) continue;
+      if (a.T) {
+        F.reticle(s[0], s[1], 0.85 * rockA, 10);
+        ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.globalAlpha = 0.85 * rockA;
+        ctx.fillText(Math.max(0, a.T - a.t).toFixed(1) + ' s', s[0] + 16, s[1] + 4); ctx.globalAlpha = 1;
+      } else F.reticle(s[0], s[1], (1 - a.t / 0.6) * rockA, 12 + a.t * 10);
+    }
+  }
+  if (ship && hz <= 0) {
+    for (const q of tethers) {
+      const tp = tetherPt(q.tip);
+      let end, sag;
+      if (q.phase === 'shoot' && q.auto) { end = proj(q.hp); sag = 8; }
+      else if (q.phase === 'shoot' || q.phase === 'miss') { end = proj(vadd(tipW(q.tip), vsc(q.u, q.len))); sag = q.phase === 'miss' ? 4 : 8; }
+      else { end = [q.rock.x, q.rock.y, q.rock.z]; sag = q.phase === 'reel' ? (q.heavy ? 1 - q.ten * 6 : 2) : 1; }
+      if (!(end[2] > 0.3) || !(tp[0] === tp[0])) continue;
+      F.drawTether(tp[0], tp[1], end[0], end[1], q.auto, sag);
+      if (q.coreRock) F.sparkle(end[0], end[1], 7 * uiScale(), F.OCHRE);
+    }
+  } else if (ship && hz >= 1) {
+    // the parts stay tappable, but nothing is drawn around the ship
+    for (const it of hang.items) { const w = anchorW(it.k); if (!w) continue; const s = proj(w); it.x = s[0]; it.y = s[1]; }
+    hang.box = shipRect(CV, hang.tab === 'mods');
+  }
+  F.drawParticles(parts);
+  if (fx.flash > 0) F.flash(fx.flash * 0.55);
+}
+
+// the menu button carries a dot for unread letters or for something to build; the Ship item says so too
+let unreadN = 0, dotsKey = '';
+function syncDots() {
+  const buy = !!(S.started && (anyUpgrade() || anyModule())), k = unreadN + '|' + buy;
+  if (k === dotsKey) return;
+  dotsKey = k;
+  $('badge2').hidden = !(unreadN || buy); $('shipDot').hidden = !buy;
+}
+
+const QSTEPS = [2, 1.5, 1.25, 1];
+let playShown = -1;
+function frame(now) {
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
+  // time played: only while the game is open and a mission has begun
+  if (S.started && !document.hidden && raw > 0) { const d = Math.min(1, raw); S.played = (S.played || 0) + d; S.playedAll = (S.playedAll || 0) + d; }
+  if (!$('sheetSet').hidden && Math.floor(S.played / 60) !== playShown) showPlayed();
+  try { update(dt); render(); } catch (e) { console.error(e); }
+  // keep the frame rate up: render the planets at a lower resolution if frames are slow
+  slow = dt > 0.03 ? slow + dt : Math.max(0, slow - dt * 0.5);
+  if (slow > 3) {
+    // first the glow, then the resolution, then the fine detail
+    const g = G ? G.gfx() : 0, drop = n => { G.setGfx(n); try { localStorage.setItem('si-gfx-auto', n); } catch (e) { } };
+    if (gfxAuto() && g > 2) drop(2);
+    else if (Q > 1) { qMax = QSTEPS.find(q => q < Q) || 1; resize(); }
+    else if (gfxAuto() && g > 1) drop(1);
+    slow = 0;
+  }
+  if (!S.started) introProgress();
+  requestAnimationFrame(frame);
+}
+
+// ---------- interface ----------
+function closeSheets() { $('sheetMap').hidden = true; $('sheetMsg').hidden = true; $('sheetSet').hidden = true; $('sheetRadio').hidden = true; sel = null; }
+let hintTimer = 0;
+function hint(s, ms) {
+  const h = $('hint'); h.textContent = s; h.hidden = !s;
+  clearTimeout(hintTimer); if (s && ms) hintTimer = setTimeout(() => (h.hidden = true), ms);
+}
+function toast(s, warn) { const e = $('toast'); e.textContent = s; e.classList.toggle('warn', !!warn); e.hidden = false; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); clearTimeout(e._t); e._t = setTimeout(() => (e.hidden = true), 3400); }
+// shrink a heading until its longest word fits on one line
+function fitText(el, min = 22) {
+  el.style.fontSize = '';
+  let fs = parseFloat(getComputedStyle(el).fontSize);
+  while (el.scrollWidth > el.clientWidth + 1 && fs > min) { fs -= 2; el.style.fontSize = fs + 'px'; }
+}
+const setHTML = (el, h) => { if (el._h !== h) { el._h = h; el.innerHTML = h; return true; } return false; };
+
+const afford = c => c.metal <= S.res.metal + 1e-9 && c.rare <= S.res.rare + 1e-9 && c.ice <= S.res.ice + 1e-9;
+const nextLv = k => UPG[k].lv[S.lv[k]];
+const locked = n => n.lock === 'vol2' && !S.vol2;
+const canBuy = k => { const n = nextLv(k); return !!n && !locked(n) && afford(cost(n.cost)); };
+const anyUpgrade = () => SYSTEMS.some(canBuy);
+const anyModule = () => MODULES.some((m, i) => modSeen(i) && modCost(m) <= S.res.metal + 1e-9);
+function canGoSomewhere() {
+  if (S.trip) return false;
+  if (inV2()) return VOL2.some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && starCheck(id).go);
+  return ORDER.some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && check(id).opts.some(o => o.go));
+}
+
+let peekTimer = 0;
+function peek(on) {
+  document.body.classList.toggle('peek', on);
+  clearTimeout(peekTimer);
+  if (on) peekTimer = setTimeout(() => peek(false), 8000);
+}
+// the HUD title shrinks to stay clear of the buttons
+
+// a counter that has just grown flashes
+function setRes(id, tx, v) {
+  const e = $(id);
+  if (e._v != null && v > e._v + Math.max(0.05, e._v * 0.002) && S.started) { e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); }
+  e._v = v; if (e.textContent !== tx) e.textContent = tx;
+}
+function updateHUD(full) {
+  const cap = UPG.tank.lv[S.lv.tank - 1].cap;
+  $('rProp').textContent = nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' t';
+  $('rPropBar').style.width = clamp(S.res.prop / cap * 100, 0, 100) + '%';
+  setRes('rIce', fT(S.res.ice), S.res.ice); setRes('rRare', fKg(S.res.rare), S.res.rare);
+  // the counter: metal, and what the modules make every second
+  { const e = $('cMetal'), tx = fT(S.res.metal); if (e.textContent !== tx) e.textContent = tx; if (metalBump) { metalBump = false; e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); } }
+  const pr = prodRate(), bst = t < boostT;
+  const rt = pr > 0 ? '+' + fRate(pr) : modsTotal() || hang.open ? '' : S.started && S.res.metal >= MODULES[0].cost ? 'Menu ☰ › Ship: build a module' : '';
+  if ($('cRate').textContent !== rt) $('cRate').textContent = rt;
+  $('cBoost').hidden = !bst; if (bst) $('cBoost').textContent = '× ' + boostK + ' · ' + Math.ceil(boostT - t) + ' s';
+  renderGoals();
+  const day = Math.floor(missionDay()) + 1;
+  document.body.classList.toggle('travel', !!S.trip);
+  const meta = inV2() && S.vol2 ? `Age ${nf(Math.floor(ageNow()), 0)} · on Earth ${earthYear()} · ${S.ship}` : `Day ${nf(day, 0)} · age ${nf(Math.floor(ageNow()), 0)} · ${S.ship}`;
+  const pl = S.trip ? '→ ' + BODIES[S.trip.to].name : S.loc === 'heliopausa' ? 'The Heliopause' : BODIES[S.loc].name;
+  if ($('placeN').textContent !== pl) $('placeN').textContent = pl;
+  const legTxt = S.legacy ? ' · legacy +' + S.legacy + '%' : '';
+  if ($('meta').textContent !== meta + legTxt) $('meta').textContent = meta + legTxt;
+  if (S.trip) {
+    const p = tripP(), tr = S.trip;
+    $('hFrom').textContent = BODIES[tr.from].name; $('hTo').textContent = BODIES[tr.to].name;
+    $('hDot').style.left = (p * 100) + '%'; $('hDay').style.left = (p * 100) + '%';
+    $('hDay').textContent = tr.star ? fYears(p * tr.pr.tau) + ' · Earth ' + earthYear() : tr.days >= 2 ? 'Day ' + nf(day, 0) : fDays(p * tr.days);
+  }
+  if (full || !$('sheetMap').hidden || Math.random() < 0.2) $('bMap').classList.toggle('pulse', canGoSomewhere());
+  const act = actNow(); $('bAct').hidden = !act; if (act && $('bAct').textContent !== act.label) $('bAct').textContent = act.label;
+  $('bAct').classList.toggle('pulse', !!(act && act.hot));
+  if (act && !S.hints.mine && S.started && S.hints.ship && $('hint').hidden && $('card').hidden && !hang.open && sheetsShut()) { S.hints.mine = 1; hint('New here: prospecting. Tap Prospect, then turn the world to sweep it for ice and ore.', 9000); }
+  if (S.started && !S.hints.ship && (anyUpgrade() || S.res.metal >= MODULES[0].cost) && $('hint').hidden && $('card').hidden && !hang.open && $('sheetMap').hidden && $('sheetMsg').hidden) hint('Something to build: open the menu ☰, then Ship.');
+  syncDots();
+  if (hang.open) renderHangar(full);
+}
+
+// ----- things to do where you are -----
+function actNow() {
+  const def = mineHere(); if (!def) return null;
+  const st = mineOf(S.loc), ready = Object.values(st.j).filter(jobReady).length;
+  return { label: ready ? 'Collect ' + ready + ' →' : def.how === 'launch' ? 'Supplies →' : 'Prospect →', go: () => openViewer(S.loc), hot: ready > 0 };
+}
+$('bAct').onclick = () => { const a = actNow(); if (a) { sfx.tap(); a.go(); } };
+
+// ----- map -----
+let sel = null;
+function renderMap() {
+  $('mapKick').textContent = inV2() ? 'Chart of interstellar space' : 'Chart of the Solar System';
+  if (MAP) { document.body.classList.add('map3d'); MAP.want(); if (!MAP.view.set) { MAP.view.scale = inV2() ? 'stars' : 'sun'; MAP.view.set = 1; } mapBuild(); }
+  if (inV2()) { renderMap2(); return; }
+  const el = $('mapList'), box = $('strip');
+  const w = Math.max(280, box.clientWidth), h = 132;
+  const lx = a => 26 + (Math.log10(a) - Math.log10(0.3)) / (Math.log10(130) - Math.log10(0.3)) * (w - 40);
+  const planets = ORDER.filter(id => BODIES[id].kind !== 'moon'), labels = [];
+  const C = { ink: '#15110e', cream: '#f2e8d3', verm: '#e0592f', slate: '#7c8a9c', soft: 'rgba(242,232,211,0.6)' };
+  const Y = 46;
+  let s = `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">
+    <path d="M0 ${Y - 22} A22 22 0 0 1 0 ${Y + 22} Z" fill="${C.verm}"/>
+    <line x1="26" y1="${Y}" x2="${w - 4}" y2="${Y}" stroke="${C.soft}" stroke-width="1" stroke-dasharray="1 4"/>`;
+  // the route so far: dotted line through the visited worlds; the chosen route: dashed vermilion
+  const here = S.trip ? null : S.loc;
+  const ax = id => lx(auOf(sysOf(id) === 'heliopausa' ? 'heliopausa' : sysOf(id)));
+  const vx = S.visited.map(ax);
+  if (vx.length > 1) s += `<line x1="${Math.min(...vx)}" y1="${Y}" x2="${Math.max(...vx)}" y2="${Y}" stroke="${C.cream}" stroke-width="2" stroke-dasharray="2 3"/>`;
+  if (sel && here) { const a = ax(here), b = ax(sel); s += `<path d="M${a} ${Y} Q ${(a + b) / 2} ${Y - 26 - Math.abs(b - a) * 0.12} ${b} ${Y}" fill="none" stroke="${C.verm}" stroke-width="2" stroke-dasharray="6 4"/>`; }
+  planets.forEach(id => {
+    const b = BODIES[id], x = lx(b.a), vis = S.visited.includes(id), un = unlocked(id);
+    const r = id === 'heliopausa' ? 0 : clamp(Math.log10(b.R) * 2.4 - 4.6, 2.2, 8);
+    if (id === 'heliopausa') s += `<line x1="${x}" y1="${Y - 26}" x2="${x}" y2="${Y + 26}" stroke="${vis || un ? C.cream : C.slate}" stroke-width="1.5" stroke-dasharray="3 3"/>`;
+    else s += `<circle cx="${x}" cy="${Y}" r="${r}" fill="${vis ? C.cream : C.ink}" stroke="${vis || un ? C.cream : C.slate}" stroke-width="1.5"/>`;
+    const moons = ORDER.filter(m => BODIES[m].parent === id);
+    moons.forEach((m, j) => {
+      const mv = S.visited.includes(m), mu = unlocked(m);
+      s += `<circle cx="${x}" cy="${Y + 16 + j * 8}" r="2.4" fill="${mv ? C.cream : C.ink}" stroke="${mv || mu ? C.cream : C.slate}" stroke-width="1"/>`;
+      if (m === here) s += `<circle cx="${x}" cy="${Y + 16 + j * 8}" r="6" fill="none" stroke="${C.verm}" stroke-width="2"/>`;
+    });
+    if (id === here) s += `<circle cx="${x}" cy="${Y}" r="${r + 5}" fill="none" stroke="${C.verm}" stroke-width="2"/>`;
+    if (un || vis) labels.push({ id, x, r, moons: moons.length, name: b.name.toUpperCase(), col: id === sel ? C.verm : vis ? C.cream : C.soft });
+  });
+  // labels: above or below, whichever is free; the current place and the chosen one win
+  const edge = [-1e9, -1e9];
+  labels.sort((a, b) => a.x - b.x);
+  const must = l => l.id === here || l.id === sel;
+  for (const l of labels) {
+    const hw = l.name.length * 4.1 + 4;
+    let row = edge[0] <= l.x - hw ? 0 : edge[1] <= l.x - hw ? 1 : must(l) ? (edge[0] < edge[1] ? 0 : 1) : -1;
+    if (row < 0) continue;
+    edge[row] = l.x + hw;
+    const xx = clamp(l.x, hw, w - hw);
+    s += `<text x="${xx}" y="${row === 0 ? Y - 14 - l.r : Y + 24 + Math.max(l.r, l.moons * 8)}" text-anchor="middle" fill="${l.col}">${l.name}</text>`;
+  }
+  if (S.trip) { const x = lx(sunAU()); s += `<path d="M${x - 6} ${Y - 12} L${x + 7} ${Y - 7} L${x - 6} ${Y - 2} Z" fill="${C.verm}"/>`; }
+  s += `<text x="${w - 2}" y="${h - 2}" text-anchor="end" fill="${C.soft}" style="font:400 10px 'Space Mono',monospace;letter-spacing:0">distance from the Sun · logarithmic</text></svg>`;
+  box.innerHTML = s;
+
+  if (S.trip) {
+    el.innerHTML = `<p class="note">Travelling to ${nm(S.trip.to)}. Expected arrival: ${fDate(S.born + (S.days + S.trip.days) * 864e5)}, at ${nf(Math.floor(S.age + (S.days + S.trip.days) / 365.25), 0)} years old.</p>`;
+    return;
+  }
+  if (S.loc === 'heliopausa') {
+    el.innerHTML = `<p class="note">You have reached the heliopause, where the Sun's wind ends. Beyond here lies interstellar space.</p><p><button class="ghost danger" id="restart">Start a new mission</button></p>`;
+    $('restart').onclick = () => askRestart();
+    return;
+  }
+  const dests = ORDER.filter(id => id !== S.loc && unlocked(id));
+  const age = S.age + S.days / 365.25;
+  el.innerHTML = dests.map(id => {
+    const b = BODIES[id], c = check(id), eco = c.opts[0];
+    const vis = S.visited.includes(id);
+    let body = '';
+    if (sel === id) {
+      body = '<div class="opts">' + c.opts.map(o => {
+        const arr = S.born + (S.days + o.days) * 864e5, ageA = age + o.days / 365.25;
+        return `<button class="opt" data-k="${o.kind}" ${o.go ? '' : 'disabled'}>
+          <span class="oh"><span>${o.kind === 'eco' ? (c.opts.length > 1 ? 'Economy' : 'Route') : 'Fast'}</span></span>
+          <span>${fDays(o.days)} · ${fT(o.ok ? o.use : o.minProp)} propellant · Δv ${nf(o.dv, 1)} km/s</span>
+          <span class="soft">Arrival ${fDate(arr)} · age ${nf(Math.floor(ageA), 0)}</span>
+          ${o.go ? '' : `<span class="bad">${WHY[o.why[0]]}</span>`}</button>`;
+      }).join('');
+      const ws = [];
+      const all = new Set(c.opts.every(x => !x.go) ? eco.why : []);
+      if (all.has('shield')) ws.push(`Radiation${b.radTxt ? ' (' + b.radTxt + ')' : ''}: you need level ${b.rad} shields. Yours are level ${S.lv.shield}.`);
+      if (all.has('tank')) ws.push(`Tank too small: this trip needs ${fT(eco.minProp)} and you can carry ${c.pl.cap} t. Upgrade the tank or the engines.`);
+      if (all.has('prop')) ws.push(`You need ${fT(eco.minProp - S.res.prop)} more propellant. Collect ice: C-type asteroids, comets and ice blocks.`);
+      if (c.pl.eng.note) ws.push(c.pl.eng.note);
+      body += ws.map(x => `<p class="warn">${x}</p>`).join('') + '</div>';
+    }
+    const ok = c.opts.some(x => x.go);
+    const state = ok ? fDays(c.opts.find(x => x.go).days) : WHY[eco.why[0]];
+    return `<div class="dest${sel === id ? ' on' : ''}${ok ? '' : ' dim'}">
+      <button class="row" data-id="${id}" aria-expanded="${sel === id}"><span class="dn">${b.name}</span><span class="ds">${b.sub} · ${vis ? 'visited' : 'unexplored'}</span><span class="dr">${state}</span></button>${body}</div>`;
+  }).join('') + `<details class="about"><summary>How is this calculated?</summary>
+    <p>The Δv (change in velocity) of each trip is worked out with Hohmann transfers and patched conics, the method used in the early planning of real missions, with the real masses and orbits of every body. Propellant comes from the Tsiolkovsky rocket equation: the higher the engine's specific impulse, the less propellant you burn.</p>
+    <p>Some places need stronger shields: Jupiter's radiation belts are strong enough to kill an unprotected astronaut in minutes near Io.</p>
+    <p>Time is compressed: a 259-day trip to Mars takes about 3 minutes. So are asteroid encounters: in the belt, large asteroids are on average hundreds of thousands of kilometres apart. Launch windows are ignored.</p></details>`;
+  el.querySelectorAll('.row').forEach(b => b.onclick = () => { sel = sel === b.dataset.id ? null : b.dataset.id; sfx.tap(); renderMap(); });
+  el.querySelectorAll('.opt').forEach(b => b.onclick = () => { const to = sel, k = b.dataset.k; askDepart(() => depart(to, k)); });
+}
+
+// Volume II: the stars, on a scale of light-years that has to stretch from the next star to the next galaxy
+function renderMap2() {
+  const el = $('mapList'), box = $('strip');
+  const w = Math.max(280, box.clientWidth), h = 132, Y = 46;
+  const lx = ly => 34 + (Math.log10(Math.max(ly, 1)) - Math.log10(3)) / (Math.log10(4e6) - Math.log10(3)) * (w - 58);
+  const C = { ink: '#15110e', cream: '#f2e8d3', verm: '#e0592f', slate: '#7c8a9c', soft: 'rgba(242,232,211,0.6)' };
+  const here = S.trip ? null : S.loc;
+  const at = id => isV2(id) ? lx(BODIES[id].ly) : 12;
+  let sv = `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">
+    <circle cx="12" cy="${Y}" r="6" fill="${C.verm}"/><circle cx="12" cy="${Y}" r="11" fill="none" stroke="${C.soft}" stroke-width="1" stroke-dasharray="2 3"/>
+    <line x1="24" y1="${Y}" x2="${w - 4}" y2="${Y}" stroke="${C.soft}" stroke-width="1" stroke-dasharray="1 4"/>`;
+  const vis = VOL2.filter(id => S.visited.includes(id));
+  if (vis.length) sv += `<line x1="12" y1="${Y}" x2="${Math.max(...vis.map(at))}" y2="${Y}" stroke="${C.cream}" stroke-width="2" stroke-dasharray="2 3"/>`;
+  if (sel && here) { const a = at(here), b = at(sel); sv += `<path d="M${a} ${Y} Q ${(a + b) / 2} ${Y - 26 - Math.abs(b - a) * 0.1} ${b} ${Y}" fill="none" stroke="${C.verm}" stroke-width="2" stroke-dasharray="6 4"/>`; }
+  const labels = [{ id: 'sol', x: 12, r: 6, name: 'SUN', col: C.soft }];
+  VOL2.forEach(id => {
+    const b = BODIES[id], x = at(id), v = S.visited.includes(id), un = unlocked(id);
+    const r = b.deep ? 5 : 3.2;
+    if (b.deep) sv += `<ellipse cx="${x}" cy="${Y}" rx="${r + 3}" ry="${r - 1.5}" fill="${v ? C.cream : C.ink}" stroke="${v || un ? C.cream : C.slate}" stroke-width="1.5"/>`;
+    else sv += `<circle cx="${x}" cy="${Y}" r="${r}" fill="${v ? C.cream : C.ink}" stroke="${v || un ? C.cream : C.slate}" stroke-width="1.5"/>`;
+    if (id === here) sv += `<circle cx="${x}" cy="${Y}" r="${r + 6}" fill="none" stroke="${C.verm}" stroke-width="2"/>`;
+    if (un || v) labels.push({ id, x, r, name: (b.star ? b.star.name : b.name.replace(/^The /, '')).toUpperCase(), col: id === sel ? C.verm : v ? C.cream : C.soft });
+  });
+  const edge = [-1e9, -1e9];
+  for (const l of labels.sort((a, b) => a.x - b.x)) {
+    const hw = l.name.length * 4.1 + 4, must = l.id === here || l.id === sel;
+    let row = edge[0] <= l.x - hw ? 0 : edge[1] <= l.x - hw ? 1 : must ? (edge[0] < edge[1] ? 0 : 1) : -1;
+    if (row < 0) continue;
+    edge[row] = l.x + hw;
+    sv += `<text x="${clamp(l.x, hw, w - hw)}" y="${row === 0 ? Y - 14 - l.r : Y + 24 + l.r}" text-anchor="middle" fill="${l.col}">${esc(l.name)}</text>`;
+  }
+  if (S.trip) { const tr = S.trip, f = stateAt(tr.pr, tripP()).e / tr.pr.te, a = at(tr.from), b = at(tr.to), x = lerp(a, b, f); sv += `<path d="M${x - 6} ${Y - 12} L${x + 7} ${Y - 7} L${x - 6} ${Y - 2} Z" fill="${C.verm}"/>`; }
+  sv += `<text x="${w - 2}" y="${h - 2}" text-anchor="end" fill="${C.soft}" style="font:400 10px 'Space Mono',monospace;letter-spacing:0">distance from the Sun · light-years · logarithmic</text></svg>`;
+  box.innerHTML = sv;
+
+  if (S.trip) {
+    const tr = S.trip;
+    el.innerHTML = `<p class="note">Travelling to ${esc(nm(tr.to))} on the ${esc(tr.eng)}. By the ship's clock you arrive at ${nf(Math.floor(S.age + (S.days + tr.days) / 365.25), 0)} years old; on Earth it will be ${fYear(S.born, S.days + (S.ex || 0) + tr.pr.te * 365.25)}.</p>`;
+    return;
+  }
+  const dests = VOL2.filter(id => id !== S.loc && unlocked(id));
+  let html = dests.map(id => {
+    const b = BODIES[id], c = starCheck(id), v = S.visited.includes(id);
+    let body = '';
+    if (sel === id) {
+      const pct = c.pr ? nf(c.pr.bmax * 100, c.pr.bmax < 0.1 ? 1 : 0) : '';
+      body = '<div class="opts">' + (c.pr ? `<button class="opt" data-k="star" ${c.go ? '' : 'disabled'}>
+          <span class="oh"><span>${esc(c.dv.name[0].toUpperCase() + c.dv.name.slice(1))}</span></span>
+          <span>${fYears(c.pr.tau)} on board · ${fYears(c.pr.te)} on Earth · ${fLy(c.d)}</span>
+          <span class="soft">Top speed ${pct}% of light · arrival ${fYear(S.born, earthDays() + c.pr.te * 365.25)} · age ${nf(Math.floor(c.ageA), 0)}</span>
+          ${c.go ? '' : `<span class="bad">${WHY2[c.why[0]]}</span>`}</button>` : '');
+      const ws = [];
+      if (c.why.includes('engine')) ws.push('Crossing between the stars needs at least a fusion drive: engines level 16.');
+      if (c.why.includes('shield')) ws.push(`At ${pct ? pct + '% of' : 'a good fraction of'} light speed, a grain of dust hits like a bomb: you need level ${c.need} shields. Yours are level ${S.lv.shield}.`);
+      if (c.why.includes('fill')) ws.push(`A trip to another star burns the whole tank: you have ${fT(S.res.prop)} of ${c.cap} t. Collect ice.`);
+      body += ws.map(x => `<p class="warn">${x}</p>`).join('');
+      if (c.pr && c.ageA > AGE_MAX) body += `<p class="note">By the ship's clock this trip takes ${fYears(c.pr.tau)}: you would arrive at ${nf(Math.floor(c.ageA), 0)}. The oldest person on record lived to 122, so a real crew would need something no one has built yet, such as long sleep or a ship where generations follow one another. A faster engine makes your clock run slower.</p>`;
+      body += '</div>';
+    }
+    const state = c.go ? fYears(c.pr.tau) + ' on board' : WHY2[c.why[0]];
+    return `<div class="dest${sel === id ? ' on' : ''}${c.go ? '' : ' dim'}">
+      <button class="row" data-id="${id}" aria-expanded="${sel === id}"><span class="dn">${esc(b.name)}</span><span class="ds">${esc(b.star ? b.star.name : b.sub)} · ${fLy(b.ly)} · ${v ? 'visited' : 'unexplored'}</span><span class="dr">${state}</span></button>${body}</div>`;
+  }).join('');
+  if (!dests.length) html += `<p class="note">${S.loc === 'andromeda' ? 'This is as far as the journey goes.' : 'Nowhere new to go from here.'}</p>`;
+  html += `<details class="about"><summary>How is this calculated?</summary>
+    <p>Distances come from each star's real position in the sky. A fusion ship pushes gently, about 3% of Earth's gravity, as in the Project Daedalus design, then coasts and brakes. The antimatter engine and the photon rocket accelerate at a steady 1 g for half the way and brake for the other half.</p>
+    <p>Near the speed of light, time on board runs slower than on Earth: this is special relativity, and GPS satellites correct for it every day. At 1 g, Andromeda is about 29 years away by the ship's clock and 2.5 million years by Earth's.</p>
+    <p>The antimatter engine and the photon rocket are speculation: nobody knows how to make or store enough antimatter, and a real ship would need far more fuel than any tank could hold. Here a full tank stands for it.</p></details>`;
+  if (S.loc === 'heliopausa' || S.loc === 'andromeda') html += `<p><button class="ghost danger" id="restart">Start a new mission</button></p>`;
+  el.innerHTML = html;
+  if ($('restart')) $('restart').onclick = () => askRestart();
+  el.querySelectorAll('.row').forEach(b => b.onclick = () => { sel = sel === b.dataset.id ? null : b.dataset.id; sfx.tap(); renderMap(); });
+  el.querySelectorAll('.opt').forEach(b => b.onclick = () => { const to = sel; askDepart(() => departStar(to)); });
+}
+
+// ----- the ship: tap it to open it -----
+const eraOf = (k, lv) => UPG[k].eras.filter(e => e[0] <= lv).pop()[1];
+function openHangar() {
+  if (!S.started || hang.open || !$('card').hidden || !ship) return;
+  closeSheets(); hint('');
+  S.hints.ship = 1;
+  if (!canBuy(hang.sel)) hang.sel = SYSTEMS.find(canBuy) || hang.sel;
+  hang.open = true; hang.daz = 0; hang.del = 0; hang.dk = 1;
+  document.body.classList.add('hangar');
+  $('hangar').hidden = false;
+  renderHangar(true);
+  layoutHangar();
+  play('open');
+}
+function closeHangar(now) {
+  if (!hang.open) return;
+  hang.open = false;
+  if (now) hang.z = 0;
+  document.body.classList.remove('hangar');
+  $('hangar').hidden = true;
+}
+function layoutHangar() {
+  if (!ship) return;
+  const top = $('hTop').getBoundingClientRect().bottom + 12, pr = $('hPanel').getBoundingClientRect();
+  const side = !$('hangar').hidden && pr.width > 0 && pr.left > W * 0.35 && pr.top < H * 0.3;
+  const x0 = 12, x1 = side ? pr.left - 16 : W - 12, y1 = (side || $('hangar').hidden) ? H - 16 : pr.top - 8;
+  // no labels around the ship: it gets the whole free space
+  const availW = (x1 - x0) * 0.86, availH = Math.max(60, y1 - top - 24);
+  const mid = [(x0 + x1) / 2, (top + y1) / 2];
+  hang.pc = mid.slice();
+  // back the camera off until the whole ship fits between the rows of tags, and shift it so the
+  // ship's outline (not its centre of mass) sits in the middle of the free space
+  // (never closer than 1.6 times the ship's radius, so the whole box stays in front of the camera)
+  const dmin = ship.rad * 1.6, withM = hang.tab === 'mods';
+  let dist = Math.max(dmin, ship.len * focal() / availW);
+  for (let i = 0; i < 16; i++) {
+    const r = shipRect(viewAt(hAz(), hEl(), dist, hang.pc[0], hang.pc[1]), withM), k = Math.max((r[2] - r[0]) / availW, (r[3] - r[1]) / availH);
+    if (!(k > 0)) { dist *= 1.5; continue; }
+    hang.pc[0] += (mid[0] - (r[0] + r[2]) / 2) * 0.8;
+    hang.pc[1] += (mid[1] - (r[1] + r[3]) / 2) * 0.8;
+    const nd = Math.max(dmin, dist * Math.pow(k, 0.85));
+    const done = Math.abs(nd - dist) < dist * 0.005 && Math.abs(mid[1] - (r[1] + r[3]) / 2) < 3;
+    dist = nd;
+    if (done) break;
+  }
+  hang.dist = dist;
+  const v = viewAt(hAz() + hang.daz, hEl() + hang.del, dist * hang.dk, hang.pc[0], hang.pc[1]), rect = shipRect(v, hang.tab === 'mods');
+  const slots = G && G.modSlots ? G.modSlots() : {};
+  const anchors = hang.tab === 'sys' ? SYSTEMS.map(k => [k, ptW(k)]) : Object.keys(slots).map(id => [id, [slots[id][0], slots[id][1] + bobY(), slots[id][2]]]);
+  const items = anchors.map(([k, w]) => { const s = project(v, w); return { k, x: s[0], y: s[1] }; });
+  hang.items = items;
+  hang.box = rect;
+}
+function selectSys(k) { hang.sel = k; sfx.tap(); renderHangar(true); }
+function hangarTap(x, y) {
+  let best = null, bd = 1e9;
+  for (const it of hang.items) { const d = Math.hypot(x - it.x, y - it.y); if (d < bd) { bd = d; best = it; } }
+  if (best && bd < 56) { hang.tab === 'sys' ? selectSys(best.k) : selectMod(best.k); return; }
+  const [a, b, c, d] = hang.box || [0, 0, 0, 0];
+  if (x < a - 20 || x > c + 20 || y < b - 60 || y > d + 60) { closeHangar(); sfx.tap(); }
+}
+function specOf(k, lv) {
+  const c = UPG[k].lv[lv - 1];
+  switch (k) {
+    case 'eng': return `Specific impulse ${nf(c.isp, 0)} s` + (c.kind === 'sep' ? ' · needs sunlight, so only inside 3 AU' : c.kind === 'nep' ? ' · works anywhere' : '');
+    case 'tank': return `${c.cap} t of propellant · ice refinery ×${nf(c.ref, 2)}`;
+    case 'shield': return `${c.gcm} g/cm² of shielding`;
+    case 'grab': return `${c.cables} ${c.cables > 1 ? 'tethers' : 'tether'} · ${Math.round(c.eff * 100)}% recovered` + (c.auto ? ` · automatic, every ${nf(c.auto, 1)} s` : '');
+  }
+  return '';
+}
+// small glyphs: what each module, system and resource is
+const GLY = {
+  metal: '<path d="M8 1.5l5.5 3.2v6.6L8 14.5l-5.5-3.2V4.7zM2.5 4.7L8 8l5.5-3.3M8 8v6.5"/>',
+  prop: '<path d="M8 1.5c3 3.6 4.5 6 4.5 8.3a4.5 4.5 0 0 1-9 0C3.5 7.5 5 5.1 8 1.5z"/>',
+  ice: '<path d="M8 1v14M2 4.5l12 7M14 4.5l-12 7"/>', rare: '<path d="M8 1.5L13.5 8 8 14.5 2.5 8z"/><path d="M5.5 8h5"/>',
+  info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.8v.3"/>', lock: '<rect x="4" y="7.5" width="8" height="6"/><path d="M5.8 7.5V5.3a2.2 2.2 0 0 1 4.4 0v2.2"/>',
+  rake: '<path d="M2 4h12M3.5 4v6M6 4v7.5M8.5 4v7.5M11 4v7.5M13.5 4v6"/>',
+  drone: '<rect x="5" y="6" width="6" height="4"/><path d="M5 7H2M11 7h3M2 5.5v3M14 5.5v3M7 10v2.5M9 10v2.5"/>',
+  furnace: '<path d="M2 4c3 4.5 9 4.5 12 0"/><path d="M8 8.5v5M5.5 13.5h5"/><path d="M8 2v2.5" stroke-dasharray="1 1.3"/>',
+  mond: '<path d="M5 2h6M6 2v4L3 13.5h10L10 6V2M4.5 10h7"/>', moe: '<path d="M3 6h10l-1.5 7.5h-7zM5 6V3.5h6V6M6.5 9.5h3"/>',
+  driver: '<path d="M2 12L13 3M4 14l10-8.5M5.5 9.2l2 2.2M8.5 6.8l2 2.2"/>', optic: '<path d="M8 2c3 2 3 10 0 12C5 12 5 4 8 2zM10.3 8H15M1 5l4 2M1 11l4-2"/>',
+  tug: '<path d="M1.5 8h5M6.5 5h4l3 3-3 3h-4zM9 5V2.5M9 11v2.5"/>', plasma: '<ellipse cx="8" cy="8" rx="6.2" ry="2.6"/><path d="M8 2.5v11"/>',
+  seed: '<path d="M3 13h10M4 13V5h8v8M6 5V2.5h4V5M8 7.5v3"/>',
+  eng: '<path d="M1.5 6h6l3.5-2.5v9L7.5 10h-6zM11 8h3.5"/>', tank: '<rect x="4" y="1.5" width="8" height="13" rx="4"/><path d="M4 8h8"/>',
+  shield: '<path d="M8 1.5l5.5 2v4c0 3.5-2.5 5.8-5.5 7-3-1.2-5.5-3.5-5.5-7v-4z"/>', grab: '<path d="M2 14l7-7M9 7l1.2-3.5L13.5 6.8 10 8z"/>'
+};
+const gly = (n, cls = 'ic') => `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true">${GLY[n] || ''}</svg>`;
+function selectMod(id) { hang.msel = id; hang.info.add(id); sfx.tap(); renderHangar(true); const r = $('mList').querySelector(`.mrow[data-id="${id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); }
+function setTab(k) { if (hang.tab === k) return; hang.tab = k; hang.daz = 0; hang.del = 0; $('hCallouts')._h = null; renderHangar(true); if (hang.open) layoutHangar(); }
+$('tMods').onclick = () => { setTab('mods'); sfx.tap(); };
+$('tSys').onclick = () => { setTab('sys'); sfx.tap(); };
+document.querySelectorAll('.amt button').forEach(b => b.onclick = () => { hang.amt = b.dataset.a === 'max' ? 'max' : +b.dataset.a; sfx.tap(); renderHangar(true); });
+// buying from the list: one handler for all rows, and the list is not redrawn while a finger is on it
+$('mList').addEventListener('pointerdown', () => { hang.hold = true; });
+addEventListener('pointerup', () => setTimeout(() => { hang.hold = false; }, 60), true);
+addEventListener('pointercancel', () => { hang.hold = false; }, true);
+$('mList').onclick = e => {
+  const inf = e.target.closest('.inf'); if (inf) { const id = inf.dataset.id; hang.info.has(id) ? hang.info.delete(id) : hang.info.add(id); sfx.tap(); hang.hold = false; renderHangar(true); return; }
+  const b = e.target.closest('.mb'); if (!b || b.closest('.unk')) return;
+  hang.msel = b.dataset.id; hang.hold = false; buyMod(b.dataset.id, hang.amt);
+};
+// the next new place you could go, and how soon you would get there with the best route your ship can fly
+function nextDest() { if (S.trip || inV2()) return null; return ORDER.find(id => id !== S.loc && unlocked(id) && !S.visited.includes(id)) || null; }
+function bestDays(st, to) {
+  if (st.lv.shield < BODIES[to].rad) return null;
+  const ok = plan(st, S.loc, to, UPG).opts.filter(o => o.okTank);
+  return ok.length ? Math.min(...ok.map(o => o.days)) : null;
+}
+// a system's numbers now and after the next level
+function sysNums(k, lv) {
+  const a = UPG[k].lv[lv - 1], b = UPG[k].lv[lv] || a, up = { ...S, lv: { ...S.lv, [k]: lv + 1 } }, rows = [];
+  const auto = c => c.auto ? 'every ' + nf(c.auto, 1) + ' s' : 'off';
+  if (k === 'eng') rows.push(['Isp', nf(a.isp, 0) + ' s', nf(b.isp, 0) + ' s']);
+  if (k === 'tank') rows.push(['Propellant', a.cap + ' t', b.cap + ' t'], ['Ice refinery', '×' + nf(a.ref, 2), '×' + nf(b.ref, 2)]);
+  if (k === 'shield') rows.push(['Shielding', nf(a.gcm, 1) + ' g/cm²', nf(b.gcm, 1) + ' g/cm²']);
+  if (k === 'grab') rows.push(['Tethers', a.cables, b.cables], ['Recovered', Math.round(a.eff * 100) + '%', Math.round(b.eff * 100) + '%'], ['Automatic', auto(a), auto(b)]);
+  if (k !== 'grab' && UPG[k].lv[lv]) {
+    rows.push(['Δv', nf(deltaVMax(S, UPG), 1) + ' km/s', nf(deltaVMax(up, UPG), 1) + ' km/s']);
+    const to = nextDest();
+    if (to) { const d0 = bestDays(S, to), d1 = bestDays(up, to); rows.push(['To ' + BODIES[to].name, d0 == null ? '—' : fDays(d0), d1 == null ? '—' : fDays(d1)]); }
+  }
+  return rows;
+}
+const costChips = c => [['metal', c.metal, S.res.metal, fT], ['ice', c.ice, S.res.ice, fT], ['rare', c.rare, S.res.rare, fKg]]
+  .filter(q => q[1] > 0).map(([n, v, have, f]) => `<span class="chip${have + 1e-9 < v ? ' lack' : ''}">${gly(n)}${f(v)}</span>`).join('');
+function renderHangar(full) {
+  const cap = UPG.tank.lv[S.lv.tank - 1].cap;
+  setHTML($('hStats'), [['Mass', fT(dryMass(S, UPG))], ['Δv', nf(deltaVMax(S, UPG), 1) + ' km/s']]
+    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(''));
+  // everything on board, beside the prices
+  setHTML($('hRes'), [['metal', 'Metal', fT(S.res.metal)], ['prop', 'Propellant', nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' / ' + nf(cap, 0) + ' t'], ['ice', 'Ice', fT(S.res.ice)], ['rare', 'Rare metals', fKg(S.res.rare)]]
+    .map(([k, l, v]) => `<span class="hr ${k}" title="${l}">${gly(k)}<span><i>${l}</i><b>${v}</b></span></span>`).join(''));
+  $('hName').textContent = S.ship; $('hKick').textContent = MODELS[S.model || 'wren'].name + ' · ' + MODELS[S.model || 'wren'].kind;
+  const tab = hang.tab;
+  $('tMods').setAttribute('aria-selected', tab === 'mods'); $('tSys').setAttribute('aria-selected', tab === 'sys');
+  $('hMods').hidden = tab !== 'mods'; $('hSysW').hidden = tab !== 'sys';
+  $('tSysDot').hidden = !anyUpgrade() || tab === 'sys';
+  const tags = tab === 'sys'
+    ? SYSTEMS.map(k => ({ k, h: gly(k) + UPG[k].short + ' ' + S.lv[k], on: k === hang.sel, up: canBuy(k), l: UPG[k].name + ', level ' + S.lv[k] + (canBuy(k) ? ', upgrade available' : '') }))
+    : MODULES.filter(m => modN(m.id)).map(m => ({ k: m.id, h: gly(m.id) + '×' + modN(m.id), on: m.id === hang.msel, up: false, l: m.name + ' × ' + modN(m.id) }));
+  const ch = setHTML($('hCallouts'), tags.map(q => `<button class="tag${q.on ? ' on' : ''}${q.up ? ' up' : ''}" data-k="${q.k}" aria-label="${esc(q.l)}">${q.h}</button>`).join(''));
+  if (ch) { $('hCallouts').querySelectorAll('.tag').forEach(b => b.onclick = () => tab === 'sys' ? selectSys(b.dataset.k) : selectMod(b.dataset.k)); if (hang.open) layoutHangar(); }
+  if (tab === 'mods') renderMods(); else renderSys();
+}
+function renderMods() {
+  const amt = hang.amt, mult = legMult() * bon.metal;
+  setHTML($('mTot'), `<b>+${fRate(prodRate())}</b>` + (S.legacy ? ` · legacy +${S.legacy}%` : '') + (t < boostT ? ` · comet ×${boostK}` : ''));
+  document.querySelectorAll('.amt button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a) === String(amt)));
+  if (hang.hold) return;
+  let teaser = true;
+  const rows = MODULES.map((m, i) => {
+    const n = modN(m.id);
+    if (!modSeen(i)) {
+      if (!teaser) return ''; teaser = false;
+      return `<div class="mrow unk"><div class="mb"><span class="ti">?</span><span class="mn"><b>? ? ?</b><small>${gly('metal')}${fT(m.cost)}</small></span><span class="q"></span></div></div>`;
+    }
+    const k = amt === 'max' ? Math.max(1, modMax(m)) : amt, c = modCostK(m, k, n), can = c <= S.res.metal + 1e-9;
+    const gain = (modRate(m, n + k) - modRate(m, n)) * mult, nm = nextMile(n), info = hang.info.has(m.id);
+    return `<div class="mrow ${can ? 'can' : 'off'}${hang.msel === m.id ? ' sel' : ''}" data-id="${m.id}">` +
+      `<button class="mb" data-id="${m.id}" aria-label="Buy ${k} ${esc(m.name)} for ${fT(c)}"><span class="ti">${gly(m.id)}</span><span class="mn"><b>${esc(m.name)}${m.spec ? '<i class="spec2">Speculative</i>' : ''}</b><small>${gly('metal')}${fT(c)}${k > 1 ? ' · ×' + k : ''} · +${fRate(gain)}</small></span><span class="q">${n}</span></button>` +
+      `<button class="inf" data-id="${m.id}" aria-label="About the ${esc(m.name.toLowerCase())}" aria-expanded="${info}">${gly('info')}</button>` +
+      (info ? `<p class="d">${esc(m.d)}${nm ? ` <em>Output ×2 at ${nm}.</em>` : ''}</p>` : '') + `</div>`;
+  }).join('');
+  setHTML($('mList'), rows);
+}
+function renderSys() {
+  const lc = setHTML($('hList'), SYSTEMS.map(k => {
+    const sys = UPG[k], lv = S.lv[k];
+    const pips = sys.lv.map((l, i) => `<i class="${i < lv ? 'f' : i === lv && !locked(l) ? 'nx' : ''}${locked(l) ? ' lock' : ''}${sys.eras.some(e => e[0] === i + 1 && i > 0) ? ' gap' : ''}"></i>`).join('');
+    return `<button class="sys${k === hang.sel ? ' on' : ''}${canBuy(k) ? ' up' : ''}" data-k="${k}" aria-pressed="${k === hang.sel}"><b>${gly(k)} ${sys.name}</b><span class="lv">${lv} / ${sys.lv.length}</span><span class="pips" aria-hidden="true">${pips}</span></button>`;
+  }).join(''));
+  if (lc) $('hList').querySelectorAll('.sys').forEach(b => b.onclick = () => selectSys(b.dataset.k));
+  const k = hang.sel, sys = UPG[k], lv = S.lv[k], nxt = sys.lv[lv];
+  let h = `<div class="lvbig">LV ${lv}${nxt ? `<i>→</i><u>${lv + 1}</u>` : ''}</div>`;
+  if (!nxt) h += `<p class="more">${esc(sys.lv[lv - 1].n)} · maximum level.</p>`;
+  else {
+    h += `<div class="nums">${sysNums(k, lv).map(([lab, a, b]) => `<span>${esc(lab)}</span><b>${a}${String(b) !== String(a) ? `<i>→</i><u>${b}</u>` : ''}</b>`).join('')}</div>`;
+    h += `<button class="why" id="sInf" aria-expanded="${hang.sinfo}">${gly('info')}${esc(nxt.n)}</button>` + (hang.sinfo ? `<p class="more">${nxt.d}</p>` : '');
+    if (locked(nxt)) h += `<p class="why">${gly('lock')}Opens in Volume II</p><button class="btn plain" id="bBuy" disabled>Locked</button>`;
+    else { const c = cost(nxt.cost); h += `<div class="cost">${costChips(c)}</div><button class="btn" id="bBuy" ${afford(c) ? '' : 'disabled'}>Upgrade</button>`; }
+  }
+  if (!setHTML($('hBody'), h)) return;
+  const bb = $('bBuy'); if (bb && !bb.disabled) bb.onclick = () => buy(k);
+  const si = $('sInf'); if (si) si.onclick = () => { hang.sinfo = !hang.sinfo; sfx.tap(); renderHangar(true); };
+}
+function buy(k) {
+  const nxt = nextLv(k); if (!nxt || locked(nxt)) return;
+  const c = cost(nxt.cost); if (!afford(c)) return;
+  S.res.metal -= c.metal; S.res.rare -= c.rare; S.res.ice -= c.ice;
+  S.lv[k]++;
+  play('upgrade'); toast(UPG[k].name + ' · ' + nxt.n);
+  save(); updateHUD(true);
+}
+
+// ----- arrival card -----
+function showCard(id, tr) {
+  const b = BODIES[id], au = auOf(id);
+  if (b.v2) { showCard2(id, tr); return; }
+  $('cKick').textContent = `Arrived · day ${nf(Math.floor(S.days) + 1, 0)} · age ${nf(Math.floor(S.age + S.days / 365.25), 0)}`;
+  $('cName').textContent = b.name;
+  $('cSub').textContent = b.sub;
+  $('cTrip').textContent = tr ? `${fDays(tr.days)} · ${fKm(tr.dist)} · ${fDate(S.born + S.days * 864e5)}` : '';
+  $('cFacts').innerHTML = b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
+  $('cData').innerHTML = [['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], b.R ? ['Diameter', nf(b.R * 2, 0) + ' km'] : ['Voyager 1', 'Aug 2012'],
+    ['Age', nf(Math.floor(S.age + S.days / 365.25), 0)], ['Propellant', fT(S.res.prop)], ['Objects caught', nf(S.caught, 0)]]
+    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  $('cGo').textContent = id === 'heliopausa' ? 'See the end' : 'Continue';
+  $('cView').hidden = !LOOK[id];
+  $('card').hidden = false;
+  $('card').scrollTop = 0;
+  fitText($('cName'));
+  $('cGo').focus({ preventScroll: true });
+}
+function showCard2(id, tr) {
+  const b = BODIES[id], age = Math.floor(ageNow()), w = WORLD[id];
+  $('cKick').textContent = `Arrived · age ${nf(age, 0)} · on Earth ${earthYear()}`;
+  $('cName').textContent = b.name;
+  $('cSub').textContent = b.sub + (b.kind === 'exo' ? ' · artist\u2019s impression' : '');
+  $('cTrip').textContent = tr && tr.pr ? `${fYears(tr.pr.tau)} on board · ${fYears(tr.pr.te)} on Earth · ${fLy(tr.pr.d)}` : '';
+  $('cFacts').innerHTML = b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
+  const first = b.star ? ['Star', b.star.name] : w.rows[0];
+  $('cData').innerHTML = [['From the Sun', fLy(b.ly)], ['Light from home takes', fYears(b.ly)], first, ['Age', nf(age, 0)], ['On Earth', earthYear()], ['Objects caught', nf(S.caught, 0)]]
+    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  $('cGo').textContent = id === 'andromeda' ? 'See the end' : 'Continue';
+  $('cView').hidden = !LOOK[id];
+  $('card').hidden = false; $('card').scrollTop = 0;
+  fitText($('cName'));
+  $('cGo').focus({ preventScroll: true });
+}
+$('cGo').onclick = () => {
+  $('card').hidden = true; sfx.tap();
+  if ((S.loc === 'heliopausa' || S.loc === 'andromeda') && !$('card').dataset.end) { $('card').dataset.end = 1; if (S.loc === 'andromeda') showFinale(); else showEnd(); return; }
+  if (S.loc === 'heliopausa' && $('card').dataset.end && !S.hints.vol2) { delete $('card').dataset.end; S.hints.vol2 = 1; hint('Volume II is open: new engines and shields in the hangar, and the stars on the map.', 9000); updateHUD(true); return; }
+  delete $('card').dataset.end;
+  if (!S.hints.planet && LOOK[S.loc]) { S.hints.planet = 1; hint('Tap a planet to see it up close. The book button opens your catalogue.', 7000); }
+  else if (canGoSomewhere()) hint('Open the map to choose your next destination.', 5000);
+  updateHUD(true);
+};
+function showEnd() {
+  const age = S.age + S.days / 365.25;
+  $('cKick').textContent = 'Volume I · complete';
+  $('cName').textContent = 'Interstellar space';
+  $('cSub').textContent = 'Beyond the reach of the solar wind';
+  $('cTrip').textContent = `You left Earth at ${S.age} aboard the ${S.ship} and reached the edge of the Solar System at ${nf(Math.floor(age), 0)}.`;
+  $('cFacts').innerHTML = ['The Voyager 1 and 2 probes, launched in 1977, are the only human-made objects to have come this far.', 'Even at their speed, the nearest star is more than 70,000 years away.',
+    'Volume II begins: the journey to the stars. Fusion and antimatter engines, and the shields to survive them, are now open in the hangar.']
+    .map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
+  $('cData').innerHTML = [['Worlds visited', nf(S.visited.length - 1, 0)], ['Objects caught', nf(S.caught, 0)], ['Years away', nf((S.days / 365.25), 1)]]
+    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  $('cGo').textContent = 'Continue'; $('cView').hidden = true;
+  $('card').hidden = false;
+  fitText($('cName'));
+}
+// the end of Volume II
+function showFinale() {
+  const age = ageNow(), ey = earthDays() / 365.25, onboard = S.days / 365.25;
+  $('cKick').textContent = 'The end of the journey';
+  $('cName').textContent = 'Andromeda';
+  $('cSub').textContent = 'Two and a half million light-years from home';
+  $('cTrip').textContent = `You left Earth at ${S.age} aboard the ${S.ship} and reached another galaxy at ${nf(Math.floor(age), 0)}. On Earth, ${fYears(ey)} have passed.`;
+  $('cFacts').innerHTML = ['The Milky Way you see behind you is light that left it 2.5 million years ago, around the time our ancestors in Africa were making some of the first stone tools.',
+    `By the ship's clock your whole journey took ${fYears(onboard)}. The difference is real: the same effect that GPS satellites correct for every day.`,
+    'No one knows how to build the engine that brought you here. Everything else on the way was real.']
+    .map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
+  $('cData').innerHTML = [['Worlds visited', nf(S.visited.length - 1, 0)], ['Light-years', nf(S.ly || 0, 0)], ['Years on board', nf(onboard, 1)], ['Years on Earth', fYears(ey)], ['Objects caught', nf(S.caught, 0)]]
+    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  $('cGo').textContent = 'Close'; $('cView').hidden = true;
+  $('card').hidden = false;
+  fitText($('cName'));
+}
+// one dialog for every question that needs a yes
+let askYes = null, askNo = null;
+function ask(o) {
+  $('cfK').textContent = o.kick; $('cfP').innerHTML = o.html; $('cfYes').textContent = o.yes; $('cfNo').textContent = o.no || 'Cancel';
+  $('cfYes').classList.toggle('danger', !!o.danger);
+  askYes = o.go; askNo = o.nogo || null; $('confirm').hidden = false; $('cfNo').focus();
+}
+function askRestart() { ask({ kick: 'New mission', html: 'Start a new mission from Earth? Your current journey will be erased. Your catalogue is kept.', yes: 'Start over', go: newMission, danger: true }); }
+// leaving a world leaves the modules and the metal behind; say so first, with what the legacy becomes
+function askDepart(go) {
+  const n = modsTotal();
+  if (n === 0 && S.res.metal < 50) { go(); return; }
+  const was = S.legacy || 0, now = Math.max(was, legacyOf(S.life));
+  ask({ kick: 'Leave an outpost at ' + BODIES[S.loc].name,
+    html: `<span class="cfn"><b>${nf(n, 0)}</b><i>modules stay</i></span><span class="cfn"><b>${fT(S.res.metal)}</b><i>metal stays</i></span><span class="cfn hot"><b>${was}% → ${now}%</b><i>legacy, for ever</i></span>` +
+      `<span class="cfx">Carrying them would take far more propellant, so they stay here as an outpost. You start again with no modules, and every one you build from now on makes ${now}% more.</span>`,
+    yes: 'Depart →', no: 'Spend it first', go });
+}
+// A new mission from Earth orbit: choose age and name again; settings and the catalogue stay
+function newMission() {
+  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, radio: S.radio, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
+    hints: { ship: S.hints.ship, tap: S.hints.tap, peek: S.hints.peek, heavy: S.hints.heavy, photo: S.hints.photo, rare1: S.hints.rare1, planet: S.hints.planet },
+    // the catalogue is kept from one mission to the next
+    spec: S.spec, tc: S.tc, th: S.th, seen: S.seen };
+  try { localStorage.removeItem(KEY); } catch (e) { }
+  S = { ...fresh(), ...keep }; calcBonus(); syncMods();
+  resetRun();
+  prefetch(); save(true);
+  showSetup();
+}
+// clears what is flying about this journey: before a new mission, or a newer save from your account
+function resetRun() {
+  comet = null; boostT = 0; cometNext = COMET_GAP();
+  $('confirm').hidden = true; $('card').hidden = true; delete $('card').dataset.end;
+  if (!$('viewer').hidden) closeViewer(); if (!$('cat').hidden) closeCat();
+  closeSheets(); closeHangar(true); hint(''); menu(false);
+  if (G) G.clearRocks();
+  rocks = []; tethers = []; parts = []; sdust = []; aims = []; edgeMarks = [];
+  endStreak(true); hazT = 60; renderGoals();
+  Object.assign(storm, { phase: null, next: 75 + rnd() * 35 }); renderStorm();
+  document.body.classList.remove('travel');
+  $('ui').classList.add('off');
+}
+$('cfYes').onclick = () => { $('confirm').hidden = true; const f = askYes; askYes = askNo = null; if (f) f(); };
+$('cfNo').onclick = () => { $('confirm').hidden = true; const f = askNo; askYes = askNo = null; if (f) f(); };
+
+// ----- new mission: age and ship name -----
+const YEAR = new Date().getFullYear();
+const NAMES = ['KESTREL', 'SAUDADE', 'LONG WAY HOME', 'MERIDIAN'];
+const MORE = ['ALBATROSS', 'HALCYON', 'WANDERER', 'LODESTAR', 'CARAVEL', 'DAYBREAK', 'SWALLOW', 'FAR SHORE', 'SEXTANT', 'LANTERN', 'PATIENCE', 'KINGFISHER', 'NORTH STAR', 'MAREA', 'BOA VIAGEM', 'TIDEWATER', 'QUIET HOUR', 'GULL'];
+// days to each milestone along the usual path, on fast routes with the engines you'd likely have by then
+const MILE = (() => {
+  const path = [['terra'], ['lua', 1], ['marte', 2], ['ceres', 5], ['jupiter', 6], ['saturno', 11], ['urano', 13], ['neptuno', 15]];
+  let d = 0; const out = {};
+  for (let i = 1; i < path.length; i++) {
+    const s = { lv: { eng: path[i][1], tank: 20, shield: 20, grab: 1 }, res: { prop: 0 } };
+    const o = plan(s, path[i - 1][0], path[i][0], UPG).opts;
+    d += (o[1] || o[0]).days; out[path[i][0]] = d;
+  }
+  return out;
+})();
+const cleanName = v => v.toUpperCase().replace(/[^A-Z0-9 '\-.]/g, '').replace(/\s+/g, ' ').slice(0, 14);
+function patchSVG(name, mission) {
+  const fs = name.length > 11 ? 8.5 : name.length > 8 ? 10 : 12;
+  return `<svg width="104" height="104" viewBox="-59 -59 118 118" aria-hidden="true">
+    <defs><path id="ptA" d="M -40 0 A 40 40 0 0 1 40 0"/><path id="ptB" d="M -48.5 0 A 48.5 48.5 0 0 0 48.5 0"/><clipPath id="ptC"><circle r="33"/></clipPath></defs>
+    <circle r="57" fill="#e0592f" stroke="#15110e" stroke-width="2.5"/><circle r="52" fill="none" stroke="#15110e" stroke-width="1" stroke-dasharray="1.5 2.5"/>
+    <circle r="33" fill="#15110e"/>
+    <path d="M -40 15 A 64 64 0 0 1 40 15 L 40 40 L -40 40 Z" fill="#33507a" clip-path="url(#ptC)"/>
+    <circle r="33" fill="none" stroke="#15110e" stroke-width="3"/>
+    <circle cx="-14" cy="-14" r="1.3" fill="#f2e8d3"/><circle cx="12" cy="-20" r="1" fill="#f2e8d3"/><circle cx="20" cy="-6" r="1.4" fill="#f2e8d3"/><circle cx="-22" cy="2" r="0.9" fill="#f2e8d3"/>
+    <path d="M -20 -2 L 16 -6 L 24 -4 L 16 0 L -20 2 Z" fill="#f2e8d3"/><path d="M -20 -2 L -26 -4 L -26 2 L -20 2 Z" fill="#c9a24a"/>
+    <text fill="#15110e" style="font:700 ${fs}px Jost,sans-serif;letter-spacing:1.6px"><textPath href="#ptA" startOffset="50%" text-anchor="middle">${esc(name || 'KESTREL')}</textPath></text>
+    <text fill="#15110e" style="font:700 7px 'Space Mono',monospace;letter-spacing:1px"><textPath href="#ptB" startOffset="50%" text-anchor="middle">MISSION ${pad2(mission)} · ${YEAR}</textPath></text></svg>`;
+}
+let pending = { age: 32, name: 'KESTREL', model: 'wren' }, thumbKey = '', thumbURL = {}, thumbT = 0;
+function renderShips() {
+  const h = MODEL_IDS.map(id => { const m = MODELS[id]; return `<button role="radio" data-m="${id}" aria-checked="${id === pending.model}" aria-label="${m.name}, ${m.kind}, ${nf(m.len, 1)} metres"><img alt="" src="${thumbURL[id] || ''}"><b>${m.name}</b><span>${m.kind} · ${nf(m.len, 1)} m</span></button>`; }).join('');
+  if (setHTML($('shipPick'), h)) $('shipPick').querySelectorAll('button').forEach(b => b.onclick = () => { pending.model = b.dataset.m; sfx.tap(); renderSetup(); });
+  $('shipNote').innerHTML = esc(MODELS[pending.model].line) + ' <b>Looks only:</b> engines, tank, shields and tethers come from the hangar, the same on every ship.';
+}
+// little pictures of the four ships, with your name on them
+function makeThumbs() {
+  if (!G) return;
+  const key = (pending.name || 'KESTREL') + '|' + (S.mission || 1);
+  if (key === thumbKey) return;
+  try { thumbURL = G.thumbs(pending.name || 'KESTREL', pad2(S.mission || 1)); thumbKey = key; } catch (e) { console.error(e); }
+  $('shipPick')._h = null; renderShips();
+}
+// the ship behind the card changes as you choose
+function previewShip() { if (!G) return; ship = G.setShip(pending.model, pending.name || 'KESTREL', pad2(S.mission || 1)); }
+function renderSetup() {
+  const a = pending.age, n = pending.name;
+  $('ageNum').textContent = a; $('ageIn').value = a;
+  $('ageBorn').textContent = `Launch ${YEAR} · born ${YEAR - a}`;
+  const at = id => Math.floor(a + MILE[id] / 365.25);
+  $('ageNote').innerHTML = `Taking the fast routes, you would be about <b>${at('marte')}</b> at Mars, <b>${at('saturno')}</b> at Saturn and <b>${at('neptuno')}</b> at Neptune. Your age changes the story, not the difficulty.`;
+  if ($('nameIn').value !== n) $('nameIn').value = n;
+  $('nameLen').textContent = n.length + ' / 14';
+  const chips = NAMES.includes(n) ? NAMES : [...NAMES.slice(0, 3), n || 'KESTREL'];
+  setHTML($('nameChips'), chips.map(c => `<button data-n="${esc(c)}" aria-pressed="${c === n}">${esc(c)}</button>`).join('') + '<button data-n="" aria-label="A random name">↻ Random</button>');
+  $('nameChips').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.n === n); b.onclick = () => {
+    let v = b.dataset.n;
+    if (!v) { const pool = MORE.filter(x => x !== n); v = pool[Math.floor(rnd() * pool.length)]; }
+    pending.name = v; sfx.tap(); renderSetup(); nameChanged();
+  }; });
+  $('patch').innerHTML = patchSVG(n, S.mission || 1);
+  const only = $('setup').classList.contains('shiponly');
+  $('setup').querySelector('.k').textContent = only ? 'Mission ' + pad2(S.mission || 1) + ' · new ships in the hangar' : 'Pre-flight · mission ' + pad2(S.mission || 1);
+  $('setupT').textContent = only ? 'Your ship' : 'New mission';
+  renderShips();
+  if (G && ship && ship.model !== pending.model) previewShip();
+}
+function nameChanged() { clearTimeout(thumbT); thumbT = setTimeout(() => { previewShip(); makeThumbs(); }, 450); }
+function showSetup(shipOnly) {
+  pending = { age: S.age || 32, name: S.ship || 'KESTREL', model: S.model || 'wren' };
+  $('intro').hidden = true;
+  $('setup').classList.toggle('shiponly', !!shipOnly);
+  $('bLaunch').textContent = shipOnly ? 'Continue' : 'Launch';
+  $('setup').hidden = false; $('setup').scrollTop = 0;
+  renderSetup(); previewShip();
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => { thumbKey = ''; makeThumbs(); });
+}
+$('ageIn').oninput = e => { pending.age = +e.target.value; renderSetup(); };
+$('ageIn').onchange = () => sfx.tap();
+$('nameIn').oninput = e => { const v = cleanName(e.target.value); if (v !== e.target.value) e.target.value = v; pending.name = v; renderSetup(); nameChanged(); };
+$('nameIn').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('bLaunch').onclick = () => {
+  const only = $('setup').classList.contains('shiponly');
+  clearTimeout(thumbT);
+  S.model = pending.model;
+  if (!only) {
+    S.age = pending.age; S.ship = (pending.name || 'KESTREL').trim() || 'KESTREL';
+    S.named = true; S.born = Date.now(); S.t = Date.now();
+  }
+  $('setup').hidden = true;
+  applyShip(); recentre(true, true);
+  go(!only);
+};
+
+
+// ---------- rare specimen card ----------
+const NNN = n => String(n).padStart(3, '0');
+const oddsTxt = tr => 'About 1 in ' + nf(TIERS[tr].odds, 0) + ' objects';
+const famCount = i => SPECIMENS.filter(p => p.fam === i && S.spec[p.n]).length;
+function paintSpec(cv, p, got, rr) {
+  const b = cv.getBoundingClientRect(), w = Math.max(1, b.width), h = Math.max(1, b.height);
+  cv.width = Math.round(w * DPR); cv.height = Math.round(h * DPR);
+  const c = cv.getContext('2d'); c.setTransform(DPR, 0, 0, DPR, 0, 0); c.clearRect(0, 0, w, h);
+  drawSpec(c, p, w / 2, h / 2, rr || Math.min(w, h) * 0.27, got);
+}
+function showRare(p, how, val, haul) {
+  $('rKick').textContent = `New specimen · No. ${NNN(p.n)} / 100`;
+  $('rName').textContent = p.name;
+  $('rTier').textContent = TIERS[p.tier].name; $('rTier').className = 'tier ' + p.tier;
+  $('rOdds').textContent = oddsTxt(p.tier);
+  $('rFact').textContent = p.fact;
+  $('rData').innerHTML = [['Family', FAMILIES[p.fam][0] + ' ' + famCount(p.fam) + '/10'], ['Collected by', how === 'P' ? 'Core sample' : 'Harpoon'],
+    how === 'P' ? ['Core', nf(val, 1) + ' kg'] : ['Mass', fT(val)]].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') +
+    (haul ? `<div class="haul"><span>Haul</span>${haulLines(haul).map(l => `<b>${esc(l)}</b>`).join('')}</div>` : '');
+  $('rare').hidden = false; $('rare').scrollTop = 0;
+  fitText($('rName'), 20);
+  paintSpec($('rareCv'), p, true);
+  play('upgrade');
+  if (famDone(p.fam)) toast('Family complete · ' + FAMILIES[p.fam][0] + ' · ' + BONUS[p.fam]);
+}
+$('rGo').onclick = () => { $('rare').hidden = true; sfx.tap(); updateHUD(true); };
+
+// ---------- catalogue ----------
+const cat = { tab: 'types', type: 'C', fam: 0, n: 1, world: 'terra', all: false };
+const visitedW = id => S.visited.includes(id);
+const WORLD_IDS = [...WORLD_GROUPS, ...WORLD_GROUPS2].flatMap(g => g[1]);
+const worldGroups = () => S.vol2 ? [...WORLD_GROUPS, ...WORLD_GROUPS2] : WORLD_GROUPS;
+const CAT_TYPES = [...TYPE_ORDER.slice(0, 16), 'rubble', 'ice', 'debris'];
+function openCat(tab) {
+  closeSheets(); closeHangar(); hint('');
+  if (tab) cat.tab = tab;
+  if (S.loc && WORLD[S.loc] && cat.tab === 'worlds' && !cat.picked) cat.world = S.loc;
+  $('cat').hidden = false; overlay(); renderCat(); sfx.tap();
+}
+// the HUD hides behind the catalogue and the viewer
+const overlay = () => document.body.classList.toggle('over', !$('cat').hidden || (!$('viewer').hidden && vt.dir >= 0));
+function closeCat() { $('cat').hidden = true; view.id = null; view.mode = null; overlay(); sfx.tap(); updateHUD(true); }
+function tileRock(cv, type, got, r) {
+  const b = cv.getBoundingClientRect(), w = b.width || 64, h = b.height || 52;
+  cv.width = Math.round(w * DPR); cv.height = Math.round(h * DPR);
+  const c = cv.getContext('2d'); c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  F.useCtx(c);
+  const o = { type, seed: 7 + type.charCodeAt(0) * 31 + (type.charCodeAt(1) || 0), x: w / 2, y: h / 2, r: r || Math.min(w, h) * 0.36, rot: 0.4, alpha: got ? 1 : 0.35, tail: type === 'comet' && got ? 0.5 : 0 };
+  if (type === 'rubble') F.drawRubble(o, -0.75, -0.65); else F.drawRock(o, -0.75, -0.65);
+  F.useCtx();
+}
+function renderCat() {
+  const tab = cat.tab, nR = Object.keys(S.spec).length, nW = WORLD_IDS.filter(visitedW).length;
+  $('tnR').textContent = `${nR} / 100`; $('tnW').textContent = `${nW} / ${WORLD_IDS.length}`;
+  document.querySelectorAll('.ctabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  $('cat').classList.toggle('worlds', tab === 'worlds');
+  const body = $('catBody'), det = $('catDet');
+  // keep the list where it was when something is chosen
+  const scroller = () => body.querySelector('.wlist') || body;
+  const keep = cat.lastTab === tab ? scroller().scrollTop : 0; cat.lastTab = tab;
+  view.id = null;
+  det.hidden = !wide() && !cat.sheet;
+  if (tab === 'types') {
+    $('catKick').textContent = 'Catalogue · real asteroid types'; $('catTitle').textContent = 'Asteroids';
+    body.innerHTML = '<div class="tgrid">' + CAT_TYPES.map(k => {
+      const r = ROCKS[k], n = S.tc[k] || 0, got = !!S.seen[k];
+      return `<button class="tile${got ? '' : ' dim'}${cat.type === k ? ' on' : ''}" data-k="${k}"><span class="code">${esc(r.code)}</span><canvas></canvas><span class="tn">${esc(r.name)}</span><span class="tx">${esc(r.ab)}<br>${got ? 'e.g. ' + esc(r.ex) + '<br><b>Caught ' + nf(n, 0) + '</b>' : 'Not seen yet<br>—'}</span></button>`;
+    }).join('') + '</div>';
+    body.querySelectorAll('.tile').forEach(b => { tileRock(b.querySelector('canvas'), b.dataset.k, !b.classList.contains('dim')); b.onclick = () => { cat.type = b.dataset.k; cat.sheet = true; renderCat(); sfx.tap(); }; });
+    const r = ROCKS[cat.type], n = S.tc[cat.type] || 0, got = !!S.seen[cat.type];
+    const yl = [r.metal > 0.01 && 'metal ' + Math.round(r.metal * 100) + '%', r.ice > 0.01 && 'ice ' + Math.round(r.ice * 100) + '%', r.rare > 0.3 && 'rare ' + nf(r.rare, 1) + ' g/t'].filter(Boolean).join(' · ') || 'little of use';
+    det.innerHTML = `<button class="close x" aria-label="Close">×</button><canvas class="big"></canvas><p class="k">Type ${esc(r.code)}</p><h3 class="pt">${esc(r.name)}</h3><p class="fact">${esc(r.desc)}</p>
+      <div class="rows"><div><span>Best-known example</span><b>${esc(r.ex)}</b></div><div><span>Density</span><b>${cat.type === 'debris' ? 'varies' : '≈' + nf(r.d, 1) + ' g/cm³'}</b></div><div><span>Where</span><b>${esc(r.where)}</b></div>
+      <div><span>In the game</span><b>${esc(yl)}</b></div><div><span>You caught</span><b>${got ? nf(n, 0) + (S.th[cat.type] ? ' · heaviest ' + fT(S.th[cat.type]) : '') : 'Not seen yet'}</b></div></div>
+      <p class="cnote">Colours are exaggerated to show what each type is made of, like NASA's false-colour images. Real asteroids are mostly shades of grey.</p>`;
+    tileRock(det.querySelector('canvas'), cat.type, true, 62);
+  } else if (tab === 'rares') {
+    $('catKick').textContent = 'Catalogue · rare specimens'; $('catTitle').textContent = cat.all ? 'All 100' : FAMILIES[cat.fam][0];
+    const fams = `<div class="fams"><button class="fam${cat.all ? ' on' : ''}" data-f="all"><i>★</i><b>All 100</b><span>${nR}</span><u><s style="width:${nR}%"></s></u></button>` + FAMILIES.map((f, i) => {
+      const c = famCount(i);
+      return `<button class="fam${!cat.all && cat.fam === i ? ' on' : ''}${c === 10 ? ' done' : ''}" data-f="${i}"><i>${pad2(i + 1)}</i><b>${esc(f[0])}</b><span>${c}/10</span><u><s style="width:${c * 10}%"></s></u></button>`;
+    }).join('') + '</div>';
+    let grid;
+    if (cat.all) {
+      const tl = ['R', 'V', 'L'].map(tr => { const all = SPECIMENS.filter(p => p.tier === tr), g = all.filter(p => S.spec[p.n]).length; return `<div><span>${TIERS[tr].name}</span><b>${g} / ${all.length}</b><u><s style="width:${g / all.length * 100}%;background:${TIERS[tr].col}"></s></u></div>`; }).join('');
+      grid = `<div><div class="tiers">${tl}</div><div class="allg">` + SPECIMENS.map(p => `<button data-n="${p.n}" class="${cat.n === p.n ? 'on' : ''}" aria-label="No. ${p.n}"><canvas></canvas></button>`).join('') + '</div></div>';
+    } else {
+      grid = '<div class="sgrid">' + SPECIMENS.filter(p => p.fam === cat.fam).map(p => {
+        const got = !!S.spec[p.n];
+        return `<button class="spec${cat.n === p.n ? ' on' : ''}" data-n="${p.n}"><span class="no">No. ${NNN(p.n)}</span><canvas></canvas><span class="sn">${got ? esc(p.name) : '? ? ?'}</span><span class="tier ${p.tier}">${TIERS[p.tier].name}</span><span class="hw">${p.how === 'P' ? 'Core sample' : 'Harpoon'}</span></button>`;
+      }).join('') + '</div>';
+    }
+    body.innerHTML = `<div class="rwrap">${fams}${grid}</div>`;
+    body.querySelectorAll('.fam').forEach(b => b.onclick = () => {
+      if (b.dataset.f === 'all') cat.all = true; else { cat.all = false; cat.fam = +b.dataset.f; cat.n = cat.fam * 10 + 1; }
+      renderCat(); sfx.tap();
+    });
+    body.querySelectorAll('[data-n]').forEach(b => {
+      const p = SPECIMENS[b.dataset.n - 1], cv = b.querySelector('canvas');
+      paintSpec(cv, p, !!S.spec[p.n], cat.all ? null : 20);
+      b.onclick = () => { cat.n = p.n; cat.sheet = true; renderCat(); sfx.tap(); };
+    });
+    const p = SPECIMENS[cat.n - 1], got = S.spec[p.n], fc = famCount(p.fam);
+    det.innerHTML = `<button class="close x" aria-label="Close">×</button><canvas class="big"></canvas><p class="k">No. ${NNN(p.n)} · ${esc(FAMILIES[p.fam][0])}</p><h3 class="pt">${got ? esc(p.name) : '? ? ?'}</h3>
+      <p style="margin:10px 0 0"><span class="tier ${p.tier}">${TIERS[p.tier].name}</span><span class="odds">${oddsTxt(p.tier)}</span></p>
+      <p class="fact">${got ? esc(p.fact) : 'Not found yet. ' + esc(FAMILIES[p.fam][1]) + '.'}</p>
+      <div class="rows"><div><span>Where</span><b>${p.reg.map(r => esc(REG_NAMES[r])).join(' · ')}</b></div><div><span>Collected by</span><b>${p.how === 'P' ? 'Core sample' : 'Harpoon'}</b></div>
+      <div><span>You have</span><b>${got ? nf(got.c, 0) + ' · first on day ' + nf(got.d, 0) : '—'}</b></div></div>
+      <div class="bonus${fc === 10 ? ' done' : ''}"><p class="k">Set bonus · all 10 ${esc(FAMILIES[p.fam][0].toLowerCase())} · ${fc}/10</p><b>${esc(BONUS[p.fam])}${fc === 10 ? ' · active' : ''}</b></div>`;
+    paintSpec(det.querySelector('canvas'), p, !!got, 58);
+  } else {
+    $('catKick').textContent = 'Catalogue · worlds'; $('catTitle').textContent = 'Worlds';
+    body.innerHTML = '<div class="cwg"><div class="wlist">' + worldGroups().map(([g, ids]) => `<h3>${esc(g)}</h3>` + ids.map(id => {
+      const v = visitedW(id);
+      return `<button class="wrow${v ? '' : ' no'}${cat.world === id ? ' on' : ''}" data-w="${id}"><i style="background:${WORLD[id].ink}${v ? '' : ';opacity:.45'}"></i>${esc(nm(id))}<em>${v ? '✓' : '—'}</em></button>`;
+    }).join('')).join('') + '</div><div id="catStage"><span class="ghost">Drag to turn</span></div></div>';
+    body.querySelectorAll('.wrow').forEach(b => b.onclick = () => { cat.world = b.dataset.w; cat.picked = 1; cat.sheet = true; renderCat(); sfx.tap(); });
+    if (!WORLD[cat.world] || !worldGroups().some(g => g[1].includes(cat.world))) cat.world = 'terra';
+    const id = cat.world, b = BODIES[id], w = WORLD[id], v = visitedW(id), au = auOf(id), moon = b.kind === 'moon';
+    const no = b.v2 ? 21 + VOL2.indexOf(id) : ORDER.indexOf(id) + 1;   // the same number the orbit title shows
+    const rows = !b.v2 ? [['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], ['Diameter', nf(b.R * 2, 0) + ' km'], ['Day', w.day], [moon ? 'Orbit' : 'Year', w.orbit], ['Gravity', w.g], ['Moons', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]]
+      : b.deep ? [['From the Sun', fLy(b.ly)], ...w.rows]
+      : [['From the Sun', fLy(b.ly)], ['Star', b.star.name + ' · ' + nf(b.star.teff, 0) + ' K'], ['Diameter', '\u2248 ' + nf(Math.round(b.R * 2 / 100) * 100, 0) + ' km' + (b.est ? ' (est.)' : '')], ['Day', w.day], ['Year', w.orbit], ['Gravity', w.g], ['Moons', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]];
+    det.innerHTML = `<button class="close x" aria-label="Close">×</button><p class="k">No. ${pad2(no)} · ${v ? 'visited' : 'not visited yet'}</p><h3 class="pt">${esc(b.name)}</h3><p class="cs" style="margin-top:8px">${esc(b.sub)}</p>
+      <div class="data">${rows.map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div>
+      ${b.kind === 'exo' ? '<p class="cnote">Artist\u2019s impression: nobody has seen this planet\u2019s surface.</p>' : ''}
+      ${v ? '<ol>' + b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${esc(f)}</span></li>`).join('') + '</ol>' : '<p class="cnote">Visit ' + esc(nm(id)) + ' to unlock three facts about it.</p>'}
+      <div class="sp"></div>${LOOK[id] ? '<button class="btn" id="catView">Open in 3D viewer</button>' : ''}`;
+    if ($('catView')) $('catView').onclick = () => openViewer(id);
+    if (!LOOK[id] && view.mode === 'cat') view.id = null;
+    // the planet turns in the middle of the screen, behind the catalogue
+    if (wide() && LOOK[id]) {
+      const st = $('catStage').getBoundingClientRect();
+      const same = (view.mode === 'cat' || view.mode === 'viewer') && view.id === id;
+      Object.assign(view, { id, mode: 'cat', x: st.left + st.width / 2, y: st.top + st.height * 0.46, R: fitR(id, st.width, st.height), zoom: 1, spin: VIEW[id] ? VIEW[id].a0 : 0, tx: 0.25 }, same ? {} : viewStart());
+      R && R.want(id, true);
+      dragRotate($('catStage'));
+    }
+  }
+  scroller().scrollTop = keep;
+  const x = det.querySelector('.x'); if (x) x.onclick = () => { cat.sheet = false; det.hidden = true; sfx.tap(); };
+  const pt = det.querySelector('.pt'); if (pt) fitText(pt, 18);
+}
+document.querySelectorAll('.ctabs button').forEach(b => b.onclick = () => { cat.tab = b.dataset.tab; cat.sheet = false; $('catBody').scrollTop = 0; renderCat(); sfx.tap(); });
+$('catClose').onclick = closeCat;
+$('bCat').onclick = () => { menu(false); openCat(); };
+
+// ---------- the sky: a sphere all around, seen through a camera ----------
+// The camera looks a little above the plane of the Milky Way; its lens shows about 105° across the long side.
+const P0 = -0.19;
+const focal = () => Math.max(W, H) / 2;
+const camRot = (pitch, yaw) => M3.mul(M3.Rx(pitch), M3.Ry(-yaw));
+let skyTurn = null; // on departure the ship turns towards its new course
+function skyNow() {
+  if (!skyTurn) return S.skyOff;
+  const k = (t - skyTurn.t0) / 7;
+  if (k >= 1) { skyTurn = null; return S.skyOff; }
+  return S.skyOff - skyTurn.d * (1 - ease(Math.max(0, k)));
+}
+// the sky turns with the 3D camera: rel is how far it has turned from where it starts
+const mainCam = () => ({ C: M3.mul(CV.rel, camRot(P0, 0)), lon: 2 * Math.PI * (skyNow() - 0.25), M: skyMat(), f: focal(), x: CV.cx, y: CV.cy });
+
+// ---------- the move between the game and the viewer (k: 0 = game, 1 = viewer) ----------
+const vt = { k: 0, dir: 0, y0: 0, p0: P0, z0: 1, a0: null };
+// halfway between two rotations (rows), made orthonormal again
+function blendRot(A, B, e) {
+  const x = vnorm(A[0].map((a, i) => lerp(a, B[0][i], e))), y0 = A[1].map((a, i) => lerp(a, B[1][i], e));
+  const y = vnorm(vsub(y0, vsc(x, vdot(x, y0))));
+  return [x, y, vcross(x, y)];
+}
+const VT_DUR = 1.05;
+const wrapPi = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+function stepViewerMove(dt) {
+  if (!vt.dir) return;
+  vt.k = clamp(vt.k + vt.dir * dt / VT_DUR, 0, 1);
+  // the game's camera swings round to face the world as it flies out, and back to where you left it afterwards
+  if (vt.a0) { const a = vt.a0, e = ease(vt.k); cam3.az = cam3.taz = a.az + wrapPi(AZ0 - a.az) * e; cam3.el = cam3.tel = lerp(a.el, EL0, e); cam3.dk = cam3.tdk = lerp(a.dk, DK0, e); }
+  if (vt.dir < 0) {
+    const e = ease(vt.k);
+    view.yaw = vt.y0 * e; view.pitch = lerp(P0, vt.p0, e); view.zoom = lerp(1, vt.z0, e);
+    if (vt.k <= 0) viewerDone();
+  } else if (vt.k >= 1) vt.dir = 0;
+}
+
+// ---------- world viewer: drag to circle the world, pinch or scroll to zoom ----------
+const view = { id: null, mode: null, x: 0, y: 0, R: 100, zoom: 1, spin: 0, tx: 0.25, yaw: 0, pitch: P0, C0: camRot(P0, 0), lon: 0 };
+// the camera starts where the game's camera is, so the sky carries on from the main screen
+const viewStart = () => ({ yaw: 0, pitch: P0, C0: camRot(P0, 0), lon: mainCam().lon });
+const VIEW_L = norm([-0.62, 0.38, 0.69]);
+
+// ---------- what else is in the sky around the world in the viewer (seen, not touched) ----------
+// Around a planet: its moons, on its equator (the Moon's orbit is tipped about 23° to Earth's). Their sizes are true
+// to the planet's; their distances are squeezed on a log scale so they fit. Above a moon: its planet and the other
+// moons, drawn 2.5 times their true size, as on the game screen.
+const COMP_D = 8, FAR_K = 2.5, FAR_CAP = 18 * Math.PI / 180;
+const INCL = { lua: 0.4 };
+const v3 = {
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  add: (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
+  sc: (a, k) => [a[0] * k, a[1] * k, a[2] * k]
+};
+const moonsOf = id => ORDER.filter(m => BODIES[m] && BODIES[m].parent === id && LOOK[m]);
+const tiltRoll = id => 0.45 * (BODIES[id].tilt || 0) * Math.PI / 180;
+// the world's own frame in the viewer, before the camera moves (rows: its x, y, z axes)
+const heroBase = id => M3.mul(M3.Rx(view.tx), M3.Rz(-tiltRoll(id)));
+let compKey = '', compList = [];
+function companions() {
+  const id = view.id, b = BODIES[id], key = id + '|' + W + 'x' + H;
+  if (key === compKey) return compList;
+  compKey = key; compList = [];
+  const Rh = view.R, f = focal(), hw = Math.max(0.6, (W / 2 - 24) / Rh);
+  if (b.kind !== 'moon') {
+    // the moons around a planet: aim each one at a spot across the screen, behind the planet or beside it
+    const ms = moonsOf(id); if (!ms.length) return compList;
+    const B0 = heroBase(id), axis = M3.mv(M3.tr(B0), [0, 1, 0]);
+    let e1 = norm(v3.add([1, 0, 0], axis, -axis[0])), e2 = v3.cross(axis, e1);
+    if (INCL[ms[0]]) { const i = INCL[ms[0]]; e2 = norm(v3.add(v3.sc(e2, Math.cos(i)), axis, Math.sin(i))); }
+    const ring = LOOK[id].ring ? LOOK[id].ring[1] + 0.3 : 0;
+    const AIM = [[0.8, 1], [-0.72, 1], [-0.96, -1], [0.97, -1], [0.45, 1]];
+    let last = 0;
+    ms.sort((x, y) => BODIES[x].r - BODIES[y].r).forEach((m, i) => {
+      let d = 1.3 + 0.3 * Math.log2(BODIES[m].r / b.R);
+      d = Math.max(d, ring, last + 0.28); last = d;
+      const [ax, side] = AIM[i % AIM.length], want = ax * hw;
+      let best = 0, bestE = 1e9;
+      for (let k = 0; k < 360; k++) {
+        const th = k * Math.PI / 180, ss = Math.sin(th);
+        if (ss * side < 0.15) continue;
+        const P = v3.add(v3.sc(e1, d * Math.cos(th)), e2, d * ss), sc = COMP_D / (COMP_D - P[2]);
+        const err = Math.abs(P[0] * sc - want);
+        if (err < bestE) { bestE = err; best = th; }
+      }
+      const P = v3.add(v3.sc(e1, d * Math.cos(best)), e2, d * Math.sin(best));
+      compList.push({ id: m, near: 1, P, r: BODIES[m].R / b.R, B: B0 });
+    });
+    return compList;
+  }
+  // above a moon: its planet up and to the right, and the planet's other moons strung along its equator
+  const P = BODIES[b.parent], rv = b.r;
+  const ox = W * (wide() ? 0.3 : 0.22), oy = H * (wide() ? 0.26 : 0.3);
+  const u0 = norm([ox, oy, -f]);
+  const angP = Math.asin(Math.min(0.95, P.R / rv)), K = Math.min(FAR_K, FAR_CAP / angP);
+  // the planet's equator is a line across the sky, and the other moons sit on it. Try a few slopes and keep the
+  // flattest one that leaves every moon on screen, clear of the world in front and of the title
+  const reach = angP * K * (LOOK[b.parent].ring ? LOOK[b.parent].ring[1] : 1);
+  const sibs = moonsOf(b.parent).filter(m => m !== id);
+  const ui = uiScale();
+  const layout = phi => {
+    const sx = Math.cos(phi), sy = Math.sin(phi);
+    const q = norm([u0[0] + 0.05 * sx * -u0[2], u0[1] + 0.05 * sy * -u0[2], u0[2]]);
+    const w = norm(v3.add(q, u0, -v3.dot(q, u0)));
+    let bad = 0;
+    const ms = sibs.map((m, i) => {
+      const rs = BODIES[m].r;
+      let a = (reach + 0.075 + 0.07 * i) / K;
+      if (rs < rv) a = Math.min(a, Math.asin(rs / rv) * 0.97);
+      const sa = Math.sin(a), ca = Math.cos(a), disc = Math.sqrt(Math.max(0, rs * rs - rv * rv * sa * sa));
+      const t2 = rs < rv ? rv * ca - disc : rv * ca + disc;
+      const u = norm(v3.add(v3.sc(u0, Math.cos(a * K)), w, Math.sin(a * K)));
+      const k = f / Math.max(0.05, -u[2]), x = W / 2 + u[0] * k, y = H / 2 - u[1] * k;
+      if (u[2] > -0.1 || x < 16 || x > W - 16 || y < 16 || y > H - 70 * ui || Math.hypot(x - W / 2, y - H / 2) < Rh + 10 ||
+        (x < 320 * ui && y < 90 * ui) || (x > W - 80 * ui && y < 80 * ui)) bad++;
+      return { id: m, u, ang: Math.asin(Math.min(0.5, BODIES[m].R / t2)) * K };
+    });
+    return { w, ms, cost: bad * 10 + Math.abs(sy) + (sx > 0 ? 0.15 : 0) };
+  };
+  let best = null;
+  for (let k = 0; k < 36; k++) { const L1 = layout(Math.PI - 0.15 + k * Math.PI / 18); if (!best || L1.cost < best.cost - 1e-6) best = L1; }
+  const w = best.w;
+  let n = norm(v3.cross(w, u0)); if (n[1] < 0) n = v3.sc(n, -1);
+  n = norm(v3.add(n, u0, id === 'lua' ? 0.45 : 0.07)); // the Moon's orbit is tipped to Earth's equator; the others hardly at all
+  const ex = norm(v3.add(w, n, -v3.dot(w, n))), BP = [ex, n, v3.cross(ex, n)];
+  compList.push({ id: b.parent, near: 0, u: u0, ang: angP * K, B: BP });
+  for (const m of best.ms) compList.push({ id: m.id, near: 0, u: m.u, ang: m.ang, B: BP });
+  return compList;
+}
+// a world off to the side is seen along its own line of sight: Q turns that line onto the screen's depth axis,
+// so rings, phases and shading are those you would really see from here
+function lineOfSight(d) {
+  const v = [d[1] * -1 - 0, 0 - d[0] * -1, 0], c = -d[2], k = 1 / (1 + c); // v = d × (0,0,-1)
+  const X = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]], X2 = M3.mul(X, X);
+  return [0, 1, 2].map(i => [0, 1, 2].map(j => (i === j ? 1 : 0) + X[i][j] + X2[i][j] * k));
+}
+// draw them: pass 0 is everything behind the world, pass 1 what is in front of it
+function drawCompanions(pass, cx, cy, Rh, V, Lv, f, fade) {
+  if (!R || view.mode !== 'viewer' || fade <= 0.01) return;
+  const Vt = M3.tr(V), minR = 3.2 * uiScale();
+  const put = (c, x, y, r, d) => {
+    const Q = lineOfSight(d);
+    R.drawBody(c.id, x, y, r, { spin: VIEW[c.id] ? VIEW[c.id].a0 : 0, L: M3.mv(Q, Lv), B: c.B, V: M3.mul(V, M3.tr(Q)), expo: 1, fade });
+  };
+  for (const c of companions()) {
+    if (c.near) {
+      const p = M3.mv(Vt, c.P), dz = COMP_D - p[2];
+      if ((p[2] > 0) !== (pass === 1) || dz < 1.5) continue;
+      const sc = COMP_D / dz;
+      put(c, cx + p[0] * sc * Rh, cy - p[1] * sc * Rh, Math.max(minR, c.r * sc * Rh), norm([p[0], p[1], p[2] - COMP_D]));
+    } else {
+      if (pass) continue;
+      const d = M3.mv(Vt, c.u);
+      if (d[2] > -0.08) continue;
+      const k = f / -d[2];
+      put(c, cx + d[0] * k, cy - d[1] * k, Math.min(f * 0.9, Math.max(minR, f * Math.tan(c.ang) / Math.pow(-d[2], 1.5))), d);
+    }
+  }
+}
+// radius that fits a world (and its rings) in a box
+const fitR = (id, w, h) => Math.min(w * 0.44 / (LOOK[id] && LOOK[id].ring ? LOOK[id].ring[1] : 1), Math.min(w, h) * 0.36);
+function dragRotate(el, onZoom) {
+  const pts = new Map(); let pinch = 0;
+  el.onpointerdown = e => { el.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); } };
+  el.onpointermove = e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    if (pts.size === 2 && onZoom) {
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch) onZoom(d / pinch); pinch = d; return;
+    }
+    // the camera circles the world: the world, the Sun and the whole sky turn together
+    const k = 1.1 / (view.R * Math.max(view.zoom, 0.8));
+    view.yaw -= (e.clientX - p[0]) * k; view.pitch = clamp(view.pitch + (e.clientY - p[1]) * k, -1.45, 1.45);
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+  };
+  el.onpointerup = el.onpointercancel = e => { pts.delete(e.pointerId); pinch = 0; };
+}
+function zoomBy(f) { view.zoom = clamp(view.zoom * f, 0.3, 6); $('vKick').textContent = 'World viewer · zoom ×' + nf(view.zoom, 1); }
+function openViewer(id) {
+  closeSheets(); hint('');
+  const b = BODIES[id];
+  if (vt.dir < 0 && view.id === id) { vt.dir = 1; viewerUI(true); overlay(); return; } // changed its mind while closing
+  // from the game screen the world flies from where it is to the middle of the screen (seen from the usual camera)
+  if ($('cat').hidden && !vt.a0) vt.a0 = { az: cam3.az, el: cam3.el, dk: cam3.dk };
+  const hero = $('cat').hidden && poses().find(p => p.id === id);
+  $('vName').textContent = b.name; $('vSub').textContent = b.sub;
+  Object.assign(view, { id, mode: 'viewer', back: !$('cat').hidden, x: W / 2, y: H * 0.5, R: fitR(id, W, H), zoom: 1, spin: VIEW[id] ? VIEW[id].a0 : 0, tx: 0.25 }, view.mode === 'cat' && view.id === id ? {} : viewStart());
+  if (hero) { view.spin = (VIEW[id] ? VIEW[id].a0 : 0) - t * 0.004 * (b.spin || 1); vt.k = 0; vt.dir = 1; }
+  else { vt.k = 1; vt.dir = 0; }
+  zoomBy(1);
+  $('cat').hidden = true;
+  mineOpen();
+  // room for the prospecting panel: the world moves up on a tall screen, and a little to the right on a wide one
+  if (mineOn()) { if (wide()) view.x = W / 2 + 70; else view.y = H * 0.36; }
+  $('viewer').hidden = false; viewerUI(true, hero ? 600 : 0); overlay();
+  R && R.want(id, true);
+  if (!S.hints.viewer) S.hints.viewer = 1;
+  sfx.tap();
+}
+function closeViewer() {
+  sfx.tap();
+  // back to the game: the world flies back to its place, and the camera turns back with it
+  if (!view.back && poses().some(p => p.id === view.id)) {
+    Object.assign(vt, { dir: -1, y0: wrapPi(view.yaw), p0: view.pitch, z0: view.zoom });
+    viewerUI(false); overlay(); return;
+  }
+  $('viewer').hidden = true; vt.k = 0; vt.dir = 0;
+  if (view.back) { $('cat').hidden = false; renderCat(); } else { view.id = null; view.mode = null; }
+  mineOpen();
+  overlay();
+}
+function viewerDone() {
+  $('viewer').hidden = true; $('viewer').classList.remove('fade', 'closing');
+  view.id = null; view.mode = null; vt.dir = 0; vt.k = 0;
+  mineOpen(); updateHUD(true);
+  if (vt.a0) { const a = vt.a0; cam3.az = cam3.taz = a.az; cam3.el = cam3.tel = a.el; cam3.dk = cam3.tdk = a.dk; vt.a0 = null; }
+  fgc.style.opacity = ''; overlay();
+}
+// the viewer's titles and buttons fade in once the world has arrived, and out as it leaves
+let vuiT = 0;
+function viewerUI(on, delay) {
+  const el = $('viewer'); clearTimeout(vuiT);
+  el.classList.toggle('closing', !on);
+  if (!on) { el.classList.add('fade'); return; }
+  el.classList.add('fade'); void el.offsetWidth;
+  vuiT = setTimeout(() => el.classList.remove('fade'), delay || 0);
+}
+dragRotate($('viewer'), zoomBy);
+$('viewer').addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+$('vIn').onclick = e => { e.stopPropagation(); zoomBy(1.4); };
+$('vOut').onclick = e => { e.stopPropagation(); zoomBy(1 / 1.4); };
+$('vReset').onclick = e => { e.stopPropagation(); view.zoom = 1; view.yaw = 0; view.pitch = P0; zoomBy(1); };
+$('vClose').onclick = e => { e.stopPropagation(); closeViewer(); };
+['vIn', 'vOut', 'vReset', 'vClose', 'vHud', 'mine'].forEach(k => $(k).addEventListener('pointerdown', e => e.stopPropagation()));
+$('mnGo').onclick = e => {
+  e.stopPropagation();
+  if (!mineOn() || mine.sel < 0) return;
+  const j = mineOf(view.id).j[mine.sel];
+  if (j) mineCollect(view.id, mine.sel); else mineSend(mine.sel);
+};
+$('gTog').onclick = () => { const e = $('goals'); if (e.classList.contains('min')) showGoals(8000); else { clearTimeout(goalT); e.classList.add('min'); $('gTog').setAttribute('aria-expanded', 'false'); } sfx.tap(); };
+// put the interface away (in orbit, while travelling and in the viewer); the eye, or the H key, brings it back
+let hudOff = false;
+function setHud(off) {
+  hudOff = off;
+  document.body.classList.toggle('nohud', off); $('viewer').classList.toggle('nohud', off);
+  for (const id of ['bHud', 'vHud']) { const b = $(id); b.setAttribute('aria-pressed', off); b.setAttribute('aria-label', off ? 'Show the interface' : 'Hide the interface'); b.title = (off ? 'Show' : 'Hide') + ' the interface (H)'; }
+  if (off) { closeSheets(); hint(''); menu(false); }
+  sfx.tap();
+}
+$('bHud').onclick = e => { e.stopPropagation(); setHud(!hudOff); };
+$('vHud').onclick = e => { e.stopPropagation(); setHud(!hudOff); };
+addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && !e.metaKey && !e.ctrlKey && !(e.target.closest && e.target.closest('input,textarea')) && !$('ui').classList.contains('off') && $('setup').hidden) setHud(!hudOff); });
+$('cView').onclick = () => { $('card').hidden = true; openViewer(S.loc); };
+
+// test hook, only with ?debug in the address
+if (location.search.includes('debug')) window.__si = {
+  place: list => { pruneRocks(() => false); for (const q of list) { const dir = rayDir(q.sx, q.sy), k = q.z / -vdot(CV.rows[2], dir), p = vadd(CV.pos, vsc(dir, k)), info = ROCKS[q.type] || ROCKS.C, d = q.d;
+    addRock({ type: q.type, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * (info.d || 1), d, rad: q.rad || d / 2, scale: 1, p, v: [0, 0, 0], vr: 0.15, x: 0, y: 0, z: -1, r: 0, split: !!q.split, seed: q.seed || 7, state: 'free', spec: q.spec != null ? SPECIMENS[q.spec] : null, photo: !!q.photo, dist: q.photo ? 120 : 0, age: 0, heavy: !!q.heavy }); } },
+ depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, mine, mineM, mineOf, foundSite, mineSend, mineCollect, view, MINES, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
+  // Volume II tests: jump to a place, or start a trip to the stars part-way through
+  MAP: () => MAP, mapBuild, mapState, openViewer, zoomBy,
+  goto: (id, lv) => { S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
+  star: (to, p) => { S.res.prop = UPG.tank.lv[S.lv.tank - 1].cap; departStar(to); if (S.trip) { S.trip.t0 = Date.now() - p * S.trip.dur; } return S.trip; },
+  starCheck, renderMap, earthDays, deepNow, sunNow, betaNow, showCard, showFinale, showEnd,
+  obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, noseAt: () => noseAt(), skyW, nearStars, velW, endTurn: () => { skyTurn = null; }, glowLog: () => glowLog,
+  // the incremental economy
+  mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
+  hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),
+  comet: () => { spawnComet(); return comet; }, catchComet, cometObj: () => comet, setMetal: v => { S.res.metal = v; updateHUD(true); }, offline, openHangar, setTab: k => setTab(k) };
+// ----- buttons -----
+const toggleSheet = (id, render) => { const o = $(id).hidden; closeSheets(); closeHangar(); if (o) { $(id).hidden = false; render && render(); hint(''); } sfx.tap(); };
+$('bMap').onclick = () => toggleSheet('sheetMap', renderMap);
+$('bMsg').onclick = () => { menu(false); toggleSheet('sheetMsg', renderMsgs); };
+$('bSet').onclick = () => { menu(false); toggleSheet('sheetSet', renderSettings); };
+// ----- the menu: everything that isn't the counter, the cargo and the map -----
+function menu(open) {
+  const m = $('menu'); if (open == null) open = m.hidden;
+  m.hidden = !open; $('bMenu').setAttribute('aria-expanded', open);
+  document.body.classList.toggle('peek', open && !!S.trip);
+  if (open) { closeSheets(); hint(''); }
+}
+$('bMenu').onclick = e => { e.stopPropagation(); menu(); sfx.tap(); };
+addEventListener('pointerdown', e => { if (!$('menu').hidden && !e.target.closest('#menu,#bMenu')) menu(false); }, true);
+const viaMenu = f => () => { menu(false); f(); };
+$('bShip').onclick = viaMenu(() => { openHangar(); sfx.tap(); });
+$('bMap2').onclick = viaMenu(() => toggleSheet('sheetMap', renderMap));
+$('hClose').onclick = () => { closeHangar(); sfx.tap(); };
+document.querySelectorAll('.panel .close').forEach(b => { if (b.id !== 'hClose') b.onclick = () => { closeSheets(); sfx.tap(); }; });
+// ----- radio: two stations from the ship's own library -----
+const fmtT = x => Math.floor(x / 60) + ':' + pad2(Math.floor(x % 60));
+const DIAL = [80, 220];
+function dialSVG() {
+  let tk = '';
+  for (let x = 10; x <= 290; x += 7) tk += `<path d="M${x} 20v${DIAL.some(d => Math.abs(d - x) < 4) ? 14 : 6}"/>`;
+  const lab = STATIONS.map((st, i) => `<text x="${DIAL[i]}" y="48" text-anchor="middle">${pad2(i + 1)}</text><text class="nm" x="${DIAL[i]}" y="60" text-anchor="middle">${esc(st.name.split(' ')[0].toUpperCase())}</text>`).join('');
+  return `<svg viewBox="0 0 300 64" aria-hidden="true"><path class="base" d="M6 20H294"/><g class="tk">${tk}</g>${lab}<g id="needle"><path d="M0 8V40"/><circle cx="0" cy="8" r="3.4"/></g></svg>`;
+}
+$('dial').innerHTML = dialSVG();
+function setNeedle(x) { $('needle').style.transform = `translateX(${x}px)`; }
+// tune by choice: turning to a station or a track means you want to hear it
+function listen(st, k) {
+  radioTune(st, k);
+  if (!S.music) { S.music = true; applySound(); }
+  sfx.tap();
+}
+function renderRadio() {
+  const info = radioInfo(), st = info.st;
+  setNeedle(DIAL[st]);
+  $('dial').setAttribute('aria-valuenow', st + 1); $('dial').setAttribute('aria-valuetext', STATIONS[st].name);
+  const now = (k, t, by) => `<div class="now"><span class="k2">${S.music ? 'Now playing' : 'Paused'}</span><b>${esc(t)}</b><span class="by">${esc(by)}</span>` +
+    (info.dur !== Infinity ? '<div class="rp"><u id="rpBar"></u></div><div class="rt"><span id="rpPos"></span><span id="rpDur"></span></div>' : '') +
+    (info.fact ? `<p class="fact">${esc(info.fact)}</p>` : '') + '</div>';
+  const html = STATIONS.map((x, i) => {
+    const on = i === st;
+    let body = '';
+    if (on) {
+      body = `<p class="about">${esc(x.about)}</p>` + now(info.k, info.t, info.by);
+      body += '<ol class="tl">' + x.tracks.map((tr, k) => `<li><button data-trk="${k}" class="${k === info.k ? 'cur' : ''}"><em>${pad2(k + 1)}</em><span>${esc(tr.t)}<small>${esc(tr.by + (tr.y ? ', ' + tr.y : ''))}</small></span><i>${fmtT(tr.dur)}</i></button></li>`).join('') + '</ol>';
+    }
+    return `<div class="stn${on ? ' on' : ''}"><button class="sh" data-tune="${i}" aria-pressed="${on}"><span class="no">${pad2(i + 1)}</span><span class="sn"><b>${esc(x.name)}</b><i>${esc(x.gen)}</i></span></button>${body}</div>`;
+  }).join('');
+  setHTML($('stations'), html);
+  const play = $('rPlay');
+  play.classList.toggle('paused', !S.music); play.setAttribute('aria-label', S.music ? 'Pause' : 'Play');
+  radioProgress(info);
+}
+function radioProgress(info) {
+  info = info || radioInfo();
+  if (!$('rpBar') || info.dur === Infinity) return;
+  $('rpBar').style.width = clamp(info.pos / info.dur, 0, 1) * 100 + '%';
+  setTx('rpPos', fmtT(info.pos)); setTx('rpDur', fmtT(info.dur));
+}
+// the little line at the top while travelling, with what is playing
+function radioTick() {
+  const info = radioInfo(), np = $('np');
+  np.classList.toggle('live', !!S.music && S.started);
+  setTx('npS', STATIONS[info.st].name); setTx('npT', info.t);
+  if (!$('sheetRadio').hidden) { if (!$('stations').querySelector('.stn.on .now') || $('stations')._k !== info.st + '|' + info.k + '|' + info.t + '|' + S.music) renderRadioKeyed(); else radioProgress(info); }
+}
+function renderRadioKeyed() { const i = radioInfo(); $('stations')._k = i.st + '|' + i.k + '|' + i.t + '|' + S.music; renderRadio(); }
+onRadio(() => { S.radio = radioState(); save(); radioTick(); });
+$('bRadio').onclick = () => { menu(false); toggleSheet('sheetRadio', renderRadioKeyed); };
+$('np').onclick = e => { e.stopPropagation(); if ($('sheetRadio').hidden) toggleSheet('sheetRadio', renderRadioKeyed); };
+$('stations').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tune != null) { const i = +b.dataset.tune; if (i !== radioInfo().st) listen(i); else if (!S.music) listen(i); }
+  else if (b.dataset.trk != null) listen(radioInfo().st, +b.dataset.trk);
+};
+$('rPlay').onclick = () => { S.music = !S.music; applySound(); renderRadioKeyed(); save(); sfx.tap(); };
+$('rPrev').onclick = () => { radioSkip(-1); if (!S.music) { S.music = true; applySound(); } sfx.tap(); };
+$('rNext').onclick = () => { radioSkip(1); if (!S.music) { S.music = true; applySound(); } sfx.tap(); };
+$('rVol').oninput = e => { setVolume(e.target.value / 100); S.radio.vol = e.target.value / 100; };
+$('rVol').onchange = () => save();
+// the dial: drag or swipe the needle to a station, or use the arrow keys
+{
+  const d = $('dial'); let drag = null;
+  const xOf = e => { const r = d.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width * 300, 20, 280); };
+  const nearest = x => DIAL.reduce((b, v, i) => Math.abs(v - x) < Math.abs(DIAL[b] - x) ? i : b, 0);
+  d.addEventListener('pointerdown', e => { drag = { x0: e.clientX, moved: false }; d.setPointerCapture(e.pointerId); d.classList.add('drag'); });
+  d.addEventListener('pointermove', e => { if (!drag) return; if (Math.abs(e.clientX - drag.x0) > 4) drag.moved = true; setNeedle(xOf(e)); });
+  const up = e => {
+    if (!drag) return; drag = null; d.classList.remove('drag');
+    const i = nearest(xOf(e));
+    setNeedle(DIAL[i]);
+    if (i !== radioInfo().st || !S.music) listen(i);
+  };
+  d.addEventListener('pointerup', up); d.addEventListener('pointercancel', () => { drag = null; d.classList.remove('drag'); setNeedle(DIAL[radioInfo().st]); });
+  d.addEventListener('keydown', e => {
+    const st = radioInfo().st, k = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (k && st + k >= 0 && st + k < STATIONS.length) { e.preventDefault(); listen(st + k); }
+  });
+}
+// ----- settings -----
+function applySound() {
+  if ((S.sound || S.music) && !audioInit()) return;
+  setSfx(S.sound); setMusic(S.music);
+}
+// 42 min, 3 h 05 min, 120 h
+function fPlayed(sec) {
+  const m = Math.floor((sec || 0) / 60), h = Math.floor(m / 60);
+  return h >= 100 ? nf(h, 0) + ' h' : h ? h + ' h ' + pad2(m % 60) + ' min' : m + ' min';
+}
+function showPlayed() {
+  playShown = Math.floor((S.played || 0) / 60);
+  $('playT').textContent = fPlayed(S.played);
+  $('playNote').textContent = (S.mission || 1) > 1 || (S.playedAll || 0) - (S.played || 0) > 60
+    ? 'This mission. All missions together: ' + fPlayed(S.playedAll) + '.' : 'This mission. Counted while the game is open.';
+}
+function renderSettings() {
+  const sw = (id, on, dis) => { const b = $(id); b.setAttribute('aria-checked', on); b.textContent = on ? 'ON' : 'OFF'; b.disabled = !!dis; };
+  sw('swMusic', S.music); sw('swSfx', S.sound); sw('swVibe', S.vibe && canVibe, !canVibe); sw('swTunnel', S.tunnel !== false);
+  { const b = $('swGfx'), lv = gfxLevel(); b.textContent = gfxAuto() ? 'AUTO' : GFX_NAMES[lv].toUpperCase(); $('gfxNote').textContent = (gfxAuto() ? 'Now: ' : '') + GFX_NAMES[lv] + ['. Fastest.', '. Shadows and light from the world ahead.', '. Plus surface detail and shading in the corners.', '. Plus glow from engines and lights.'][lv]; }
+  $('vibeNote').textContent = canVibe ? 'Short pulses when you catch an asteroid, upgrade, depart or arrive.' : "This browser doesn't allow vibration (browsers on iPhone and iPad never do).";
+  showPlayed();
+  $('setStats').textContent = `Mission ${pad2(S.mission || 1)} · day ${nf(Math.floor(missionDay()) + 1, 0)} · ${plur(S.visited.length - 1, 'world')} visited · ${plur(S.caught, 'object')} caught.`;
+}
+$('swMusic').onclick = () => { S.music = !S.music; applySound(); renderSettings(); radioTick(); save(); };
+$('swSfx').onclick = () => { S.sound = !S.sound; applySound(); renderSettings(); sfx.tap(); save(); };
+$('swVibe').onclick = () => { S.vibe = !S.vibe; renderSettings(); buzz(30); save(); };
+$('swTunnel').onclick = () => { S.tunnel = S.tunnel === false; renderSettings(); sfx.tap(); save(); };
+// auto, then cinematic down to simple, then auto again
+$('swGfx').onclick = () => { const o = ['auto', 3, 2, 1, 0], i = o.indexOf(S.gfx == null ? 'auto' : S.gfx); S.gfx = o[(i + 1) % o.length]; applyGfx(); renderSettings(); sfx.tap(); save(); };
+$('bRestart').onclick = () => { closeSheets(); askRestart(); sfx.tap(); };
+// the chart: drag turns it, two fingers or the wheel zoom, a tap picks the world under the finger
+function mapTurn(dx, dy) { const v = MAP.view; v.az += dx * 0.006; v.el = clamp(v.el + dy * 0.005, 0.06, 1.45); }
+function mapZoom(k) { const v = MAP.view, d = MAPV[v.scale]; v.dist = clamp(v.dist * k, d.min, d.max * mapK()); }
+// a tall, narrow screen needs the camera further back to fit the same chart
+const mapK = () => W < H ? 1.9 : 1;
+function mapTap(x, y) {
+  const id = MAP.pick(x, y); if (!id) return;
+  if (!document.querySelector(`#mapList .row[data-id="${id}"]`)) return;
+  sel = id; sfx.tap(); buzz(8); renderMap();
+  const row = document.querySelector(`#mapList .row[data-id="${id}"]`); if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+// a touch that moves less than 8 px is a tap; more, and it turns the camera. Two fingers zoom.
+const ptrs = new Map(); let gest = null;
+const mapOn = () => MAP && !$('sheetMap').hidden;
+glc.addEventListener('pointerdown', e => {
+  if (!mapOn() && (!$('sheetMap').hidden || !$('sheetMsg').hidden || !$('sheetSet').hidden || !$('sheetRadio').hidden)) { closeSheets(); return; }
+  try { glc.setPointerCapture(e.pointerId); } catch (er) { }
+  ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 1) gest = { mode: 'tap', x0: e.clientX, y0: e.clientY };
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gest = { mode: 'pinch', d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; }
+  cam3.idle = 0;
+});
+glc.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p || !gest) return;
+  const x = e.clientX, y = e.clientY;
+  ptrs.set(e.pointerId, [x, y]);
+  const zoom = mapOn() ? mapZoom : zoomCam, turn = mapOn() ? mapTurn : orbitBy;
+  if (gest.mode === 'pinch' && ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (gest.d > 0 && d > 0) zoom(gest.d / d); gest.d = d; return; }
+  if (gest.mode === 'tap' && Math.hypot(x - gest.x0, y - gest.y0) > 8) { gest.mode = 'orbit'; turn(x - gest.x0, y - gest.y0); return; }
+  if (gest.mode === 'orbit') turn(x - p[0], y - p[1]);
+});
+const ptrUp = e => {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (gest && gest.mode === 'tap' && e.type === 'pointerup' && !ptrs.size) {
+    if (mapOn()) mapTap(e.clientX, e.clientY);
+    else if (hang.open) { if (hang.z >= 1) hangarTap(e.clientX, e.clientY); }
+    else onTap(e.clientX, e.clientY);
+  }
+  if (!ptrs.size) gest = null; else if (gest && gest.mode === 'pinch') gest = { mode: 'none' };
+};
+glc.addEventListener('pointerup', ptrUp); glc.addEventListener('pointercancel', ptrUp);
+// a mouse wheel zooms; a trackpad pinch (ctrl + wheel) zooms; a two-finger trackpad swipe turns the camera
+glc.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!S.started && $('setup').hidden) return;
+  const pad = !e.ctrlKey && (Math.abs(e.deltaX) > 0.5 || (e.deltaMode === 0 && e.deltaY % 1 !== 0 && Math.abs(e.deltaY) < 50));
+  if (pad) (mapOn() ? mapTurn : orbitBy)(-e.deltaX, -e.deltaY);
+  else (mapOn() ? mapZoom : zoomCam)(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+}, { passive: false });
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest('input,textarea,button,select'))) return;
+  if (!S.started || !$('setup').hidden || modal()) return;
+  if (e.key === 'r' || e.key === 'R') { recentre(); cam3.idle = 0; }
+  else if (e.key === ' ') { e.preventDefault(); fireBest(); }
+});
+addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('viewer').hidden) closeViewer(); else if (!$('cat').hidden) closeCat(); closeSheets(); closeHangar(); $('confirm').hidden = true; } });
+addEventListener('resize', resize);
+document.addEventListener('visibilitychange', () => { if (document.hidden) { save(true); setPaused(true); } else { last = performance.now(); offline(); setPaused(false); } });
+addEventListener('pagehide', save);
+// any touch counts as playing (comets only come while you are)
+addEventListener('pointerdown', () => { lastAct = t; }, true);
+document.fonts?.ready?.then(() => { if (ship) applyShip(true); if (hang.open) layoutHangar(); });
+
+// ----- offline progress (automatic capture) -----
+function offline() {
+  const away = (Date.now() - S.t) / 1000;
+  const g = grabLv();
+  if (!S.started || away < 60) { S.t = Date.now(); return; }
+  const secs = Math.min(away, 8 * 3600);
+  // the modules never stop: up to eight hours of their work
+  const made = prodBase() * legMult() * bon.metal * secs;
+  if (made > 0) { addRes({ ice: 0, metal: made, rare: 0 }); showAway(secs, made); }
+  if (!g.auto) { S.t = Date.now(); save(); return; }
+  const reg = region();
+  const n = Math.floor(secs / g.auto * 0.6 * Math.min(1, REGIONS[reg].rate * 2));
+  const tot = { ice: 0, metal: 0, rare: 0 };
+  for (let i = 0; i < n; i++) {
+    const type = pick(REGIONS[reg].mix), info = ROCKS[type];
+    const d = type === 'M' ? 2.2 + 3.3 * Math.pow(rnd(), 1.8) : 2.5 + 7.5 * Math.pow(rnd(), 1.8);
+    const mass = type === 'debris' ? 0.5 + rnd() * 3.5 : 4 / 3 * Math.PI * Math.pow(d / 2, 3) * info.d;
+    const y = yieldOf({ type, mass }); tot.ice += y.ice; tot.metal += y.metal; tot.rare += y.rare;
+    S.tc[type] = (S.tc[type] || 0) + 1; S.seen[type] = 1;
+  }
+  addRes(tot); S.caught += n; S.t = Date.now();
+  if (n > 0) { if (made > 0) awayExtra(n, tot); else toast(`While you were away: ${n} automatic captures · +${fT(tot.ice)} ice · +${fT(tot.metal)} metal · +${fKg(tot.rare)} rare metals`); }
+  save();
+}
+// a note on what the machines made while you were away
+function showAway(secs, made) {
+  $('awT').textContent = fWait(secs * 1000); $('awM').textContent = '+' + fT(made);
+  $('awX').textContent = ''; $('away').hidden = false;
+}
+function awayExtra(n, tot) { $('awX').textContent = plur(n, 'automatic capture') + ' · +' + fT(tot.metal) + ' · +' + fT(tot.ice) + ' ice'; }
+$('awOk').onclick = () => { $('away').hidden = true; sfx.tap(); };
+
+// ----- intro -----
+function introProgress() {
+  if ($('intro').hidden) return;
+  const p = R ? R.progress() : 1;
+  const need = [S.loc]; const b = BODIES[S.loc]; if (b.kind === 'moon') need.push(b.parent);
+  const ready = !R || (R.skyReady() && need.every(id => !LOOK[id] || R.ready(id)));
+  $('iLoad').textContent = ready ? (cloud.done ? '' : 'Looking for your save…') : 'Generating planets… ' + Math.round(p * 100) + '%';
+  $('iGo').disabled = !ready || !cloud.done;
+}
+$('iGo').onclick = () => {
+  applySound(); sfx.tap();
+  if (!S.named) { $('intro').classList.add('out'); setTimeout(() => showSetup(false), 350); return; }
+  // a mission begun before the new ships: choose one, once
+  if (!S.model) { $('intro').classList.add('out'); setTimeout(() => showSetup(true), 350); return; }
+  go(false);
+};
+function go(launch) {
+  S.started = true;
+  $('intro').classList.add('out'); $('ui').classList.remove('off');
+  setTimeout(() => ($('intro').hidden = true), 900);
+  if (!S.msg.sent.m0) queueFor('start', 1);
+  if (S.loc === 'terra' && !S.trip && S.visited.length === 1) hint('Open the map and set off for the Moon.');
+  else if (S.trip && !S.hints.tap) hint('Tap an asteroid: the harpoon aims ahead of it. Drag to look around the ship.');
+  if (launch) play('depart', true);
+  updateHUD(true); save();
+}
+
+function start(d) {
+  boot(d); cloudInit();
+  requestAnimationFrame(t0 => { last = t0; requestAnimationFrame(frame); });
+}
+function boot(d) {
+  $('away').hidden = true;
+  S = load(d); cloud.T0 = Math.max(cloud.T0, S.t || 0); calcBonus(); applyGfx();
+  radioLoad(S.radio); $('rVol').value = Math.round((S.radio.vol ?? 0.8) * 100);
+  const returning = S.started && S.named;
+  S.started = false;
+  resize();
+  applyShip(); recentre(true, true); camStep(0);
+  if (!R) { $('iLoad').textContent = "This browser doesn't support WebGL, so the planets can't be drawn."; }
+  prefetch();
+  if (returning) {
+    $('iGo').textContent = 'Continue';
+    $('iSub').textContent = `${S.ship} · ${S.trip ? 'en route to ' + nm(S.trip.to) : 'orbiting ' + nm(S.loc)} · day ${nf(Math.floor(missionDay()) + 1, 0)}.`;
+    S.started = true; offline(); S.started = false;
+  }
+  updateHUD(true);
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
