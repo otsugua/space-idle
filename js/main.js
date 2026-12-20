@@ -504,6 +504,7 @@ const proj = p => project(CV, p);
 function rayDir(x, y, v = CV) { const r = v.rows, a = (x - v.cx) / v.f, b = -(y - v.cy) / v.f; return vnorm([0, 1, 2].map(i => r[0][i] * a + r[1][i] * b - r[2][i])); }
 // ---------- the cockpit: the pilot's eyes. Drag to turn your head, pinch to zoom, double tap to look ahead again ----------
 // p goes from 0 (outside) to 1 (in the seat); yaw turns the head to the left, pitch up
+const pilotOf = { sh: null, o: null };
 const ck = { on: false, p: 0, yaw: 0, pitch: 0, tyaw: 0, tpitch: 0, zoom: 1, tzoom: 1 };
 const CK_YAW = 2.6, CK_UP = 1.25, CK_DOWN = -0.95;
 const ckReady = () => !!(ship && ship.eye);
@@ -2226,6 +2227,9 @@ function render() {
       G.setLight(M3.mv(M3.tr(Q0), Lk), [1, -0.12, 0.1], bc.map(x => 0.5 + 0.5 * x / mx), S.trip ? 0.3 * tripP() : 1.7);
     } else G.setLight(M3.mv(M3.tr(Q0), Lk), M3.mv(M3.tr(Q0), norm([0.25, -1, 0.35])), [0.8, 0.72, 0.6], S.trip ? 0.12 : 0.35);
     const sh = G.ship(); sh.position.y = bobY(); sh.rotation.x = Math.sin(t * 0.37) * 0.012 * (1 - ck.p);
+    // on the way into the seat the camera passes through the pilot's helmet: the pilot steps aside until you are in
+    if (sh !== pilotOf.sh) { pilotOf.sh = sh; pilotOf.o = sh.getObjectByName('pilot'); }
+    if (pilotOf.o) pilotOf.o.visible = !(ck.p > 0.15 && ck.p < 0.985);
     G.setBurn(clamp(burn, 0, 1), ek);
     if (ship.starSprite) ship.starSprite.visible = !!bon.star;
     for (const o of rocks) if (o.mesh) {

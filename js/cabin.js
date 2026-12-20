@@ -201,7 +201,7 @@ export function cockpit(g, fus, cp, P) {
   // ---------- the pilot and the seat ----------
   const H = V(2.25, -0.1, 0), PP = pose('seat'), U = PP.U, Z = V(0, 0, 1), F = U.clone().cross(Z).normalize(), q = frameQ(F, U, Z);
   const w = (s, f, z = 0) => H.clone().addScaledVector(U, s).addScaledVector(F, f).addScaledVector(Z, z);
-  const pg = new THREE.Group(); pg.position.copy(H); g.add(pg); astronaut(pg, { pose: 'seat' });
+  const pg = new THREE.Group(); pg.name = 'pilot'; pg.position.copy(H); g.add(pg); astronaut(pg, { pose: 'seat' });
   const LP = g.userData.ckPts = {}; const lp = (k, v) => { LP[k] = [v.x, v.y, v.z]; };
   const ch = (gg, a, b, c, r, mm, pos, qq) => { const o = new THREE.Mesh(chamfer(a, b, c, r), mm); o.position.copy(pos); if (qq) o.quaternion.copy(qq); o.userData.noInk = true; gg.add(o); return o; };
   // back, cushion, bolsters, headrest
