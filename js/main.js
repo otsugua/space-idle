@@ -1,6 +1,6 @@
 import { BODIES, ORDER, REGIONS, ROCKS, TYPE_ORDER, WORLD, WORLD_GROUPS, WORLD_GROUPS2, UPG, SYSTEMS, MESSAGES, STREAMS, STREAM_OF, VOL2, MODULES, MOD_GROW, MILES } from './data.js';
 import { drive, profile, lyBetween, stateAt, distAt, starXYZ, fYear, fYears, fLy, AGE_MAX, kelvin } from './stars.js';
-import { brightStars, N_BRIGHT, EXTRA, skyOfGal, skyOfEq } from './catalog.js';
+import { brightStars, N_BRIGHT, EXTRA, skyOfGal, skyOfEq, G2S, E2S } from './catalog.js';
 import { FAMILIES, SPECIMENS, TIERS, BONUS, REG_NAMES, SPEC_INK, inRegion, drawSpec, specSprite } from './specimens.js';
 import { plan, playSeconds, sysOf, helioA, dryMass, deltaVMax } from './orbits.js';
 import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
@@ -1996,8 +1996,28 @@ function starGlows(cam, k) {
   }
 }
 const glowLog = [];
+// The real sky behind the chart, seen from the Sun and turned with the chart's camera: the Solar System chart lies
+// in the plane of the ecliptic, the nearby stars and the Milky Way in the plane of the galaxy.
+const rows9 = a => [[a[0], a[1], a[2]], [a[3], a[4], a[5]], [a[6], a[7], a[8]]];
+const OBLIQ = 23.4393 * Math.PI / 180;
+function mapSkyCam() {
+  const v = MAP.view, E = MAP.cam.matrixWorldInverse.elements;
+  const Rv = [[E[0], E[4], E[8]], [E[1], E[5], E[9]], [E[2], E[6], E[10]]];       // chart -> camera
+  const Gm = rows9(G2S), swap = [[1, 0, 0], [0, 0, -1], [0, 1, 0]];            // chart (x, y up, z) -> (x, -z, y)
+  let A;                                                                       // chart -> the sky map
+  if (v.scale === 'sun') A = M3.mul(rows9(E2S), M3.mul(M3.Rx(OBLIQ), swap));   // ecliptic -> equator -> sky
+  else if (v.scale === 'stars') A = M3.mul(Gm, swap);
+  else { const a = 2.62, c = [-Math.cos(a), 0, -Math.sin(a)]; A = M3.mul(Gm, [c, [c[2], 0, -c[0]], [0, 1, 0]]); }
+  const Wm = [[-1, 0, 0], [0, 0, 1], [0, -1, 0]];                               // the sky map -> the shaders' world
+  return { C: M3.mul(Rv, M3.mul(M3.tr(A), M3.tr(Wm))), lon: 0, M: null, f: MAP.cam.projectionMatrix.elements[5] * H / 2, x: W / 2 - (v.offX || 0), y: H / 2 - (v.offY || 0) };
+}
+function mapSkyDraw(cam) {
+  const gal = MAP.view.scale === 'gal';   // from outside the Milky Way there is no band across the sky, only faint far galaxies
+  R.setObs([0, 0, 0]); R.setMotion([0, 0, 1], 0);
+  R.drawSky(cam, gal ? 0 : 0.95, [1, 1, 1]);
+  R.drawStars(cam, gal ? 0.12 : 1);
+}
 function drawChartWorlds() {
-  mapStep(); MAP.camUpdate();
   const tt = performance.now() / 1000;
   for (const b of MAP.shown()) {
     if (b.R < 0.6) continue;
@@ -2057,7 +2077,8 @@ function render() {
       V = M3.mul(view.C0, M3.tr(C)); Lv = M3.mv(M3.tr(V), VIEW_L);
       cam = { C: blendRot(cam.C, C, e), lon: cam.lon + wrapPi(view.lon - cam.lon) * e, M: cam.M, f: cam.f, x: lerp(cam.x, view.x, e), y: lerp(cam.y, view.y, e) };
     }
-    skyDraw(cam, lerp(0.85 + lg * 0.45, 0.9, e), tint, lerp(0.8 + lg * 0.4, 0.9, e), betaNow() * (1 - e));
+    if (mapOpen && !moving) { mapStep(); MAP.camUpdate(); mapSkyDraw(mapSkyCam()); }
+    else skyDraw(cam, lerp(0.85 + lg * 0.45, 0.9, e), tint, lerp(0.8 + lg * 0.4, 0.9, e), betaNow() * (1 - e));
     const disk = sl.disk * M, sun = reproj(sunX, sunY);
     const cs = compSun();
     const Lr = M3.mv(CV.rel, L), shown = shownPoses();
@@ -2094,7 +2115,7 @@ function render() {
       drawCompanions(1, hx, hy, hR, V, Lv, cam.f, cf);
     }
     fgc.style.opacity = moving ? String(1 - e) : '';
-    R.finish(Math.max(hz * 0.7, mapOpen ? 0.62 : 0), mapOpen ? 0 : undefined);
+    R.finish(Math.max(hz * 0.7, mapOpen ? 0.45 : 0), mapOpen ? 0 : undefined);
   }
   g3c.style.opacity = moving ? String(1 - e) : '';
   // ----- the ship and the rocks, in 3D -----
@@ -3438,7 +3459,7 @@ if (location.search.includes('debug')) window.__si = {
     addRock({ type: q.type, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * (info.d || 1), d, rad: q.rad || d / 2, scale: 1, p, v: [0, 0, 0], vr: 0.15, x: 0, y: 0, z: -1, r: 0, split: !!q.split, seed: q.seed || 7, state: 'free', spec: q.spec != null ? SPECIMENS[q.spec] : null, photo: !!q.photo, dist: q.photo ? 120 : 0, age: 0, heavy: !!q.heavy }); } },
  depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, mine, mineM, mineOf, foundSite, mineSend, mineCollect, view, MINES, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
   // Volume II tests: jump to a place, or start a trip to the stars part-way through
-  MAP: () => MAP, R: () => R, mapBuild, mapState, mapSelect, mapHere, openViewer, zoomBy,
+  MAP: () => MAP, R: () => R, mapSkyCam, mapBuild, mapState, mapSelect, mapHere, openViewer, zoomBy,
   goto: (id, lv) => { S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
   star: (to, p) => { S.res.prop = UPG.tank.lv[S.lv.tank - 1].cap; departStar(to); if (S.trip) { S.trip.t0 = Date.now() - p * S.trip.dur; } return S.trip; },
   starCheck, renderMap, earthDays, deepNow, sunNow, betaNow, showCard, showFinale, showEnd,
