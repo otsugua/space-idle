@@ -260,10 +260,27 @@ Object.assign(BODIES, {
   sgra: {
     name: 'The Galactic centre', sub: 'Sagittarius A* \u00b7 the heart of the Milky Way', kind: 'deep', v2: 1, deep: 1, ly: 26670, ra: [17, 45, 40.04], dec: [-29, 0, 28.2],
     R: 0, by: 'trap1e', local: 'galcen',
+    // the hole as drawn (hole.js). Lengths in Schwarzschild radii (Rs = 12.7 million km, light crosses one in 42 s):
+    // d = how far the ship parks, dv = how far the viewer's camera stands; disc = inner edge, outer edge, thickness, brightness;
+    // light = peak temperature (K), opacity, beaming, exposure. The gas is far brighter here than in life, and time runs 120 times faster.
+    hole: { d: 20, dv: 14, incl: 0.2, rs: 42, lapse: 120, disc: [3, 10, 0.05, 0.9], light: [4800, 0.6, 3, 1.1], spot: [4, 2.5, 0.22], zoom: [0.6, 4, 1], pitch: -0.16,
+      note: 'Gas brightened to be seen \u00b7 time \u00d7120' },
     facts: [
       'At the centre of the Milky Way sits Sagittarius A*, a black hole of about four million Suns. The Event Horizon Telescope photographed its shadow in 2022.',
       'The star S2 circles it every 16 years, passing within 120 times the Earth\u2013Sun distance at about 2.5% of the speed of light. Following such stars won the 2020 Nobel Prize in Physics.',
       'Its event horizon is about 25 million km across, small enough to fit inside the orbit of Mercury. Around it, gas glows in three arms: the \u201cminispiral\u201d.'
+    ]
+  },
+  gaiabh1: {
+    name: 'Gaia BH1', sub: 'The nearest known black hole', kind: 'deep', v2: 1, deep: 3, ly: 1560, ra: [17, 28, 41.1], dec: [-0, 34, 52],
+    star: { name: 'its Sun-like companion', teff: 5850, rs: 0.99, a: 1.4 }, R: 0, by: 'trap1e', local: 'gaiabh',
+    // Rs = 28 km. The ship parks 14,000 km out (496 Rs), where the hole's tide across a 10 m ship is about one Earth gravity
+    hole: { d: 496, dv: 496, incl: 0, rs: 9.5e-5, lapse: 1, zoom: [1, 12, 5], pitch: 0.1, comp: 0.0033,
+      note: 'No disc: this hole is not feeding. You see it by the light it bends' },
+    facts: [
+      'Found in 2022 in data from the Gaia spacecraft: a star like the Sun circling something dark of about ten Suns every 186 days. Nothing but a black hole fits.',
+      'It is a dormant black hole: no gas falls in, so it gives off no X-rays at all. It was found only by the wobble of its companion star.',
+      'Its event horizon is about 57 km across. From 14,000 km, where this ship keeps its distance, one orbit takes nine seconds, at 3% of the speed of light.'
     ]
   },
   andromeda: {
@@ -276,7 +293,7 @@ Object.assign(BODIES, {
     ]
   }
 });
-export const VOL2 = ['proxb', 'barnb', 'epserib', 'tauf', 'trap1e', 'sgra', 'andromeda'];
+export const VOL2 = ['proxb', 'barnb', 'epserib', 'tauf', 'trap1e', 'gaiabh1', 'sgra', 'andromeda'];
 
 export const ORDER = ['terra','lua','venus','marte','mercurio','sol','ceres','jupiter','io','europa','ganimedes','calisto',
   'saturno','tita','encelado','urano','miranda','neptuno','tritao','plutao','heliopausa'];
@@ -303,6 +320,7 @@ export const REGIONS = {
   eridani:  { name: 'Epsilon Eridani belts', rate: 0.85, like: 'belt', mix: { C: 0.36, S: 0.16, M: 0.1, ice: 0.12, comet: 0.08, rubble: 0.12, D: 0.06 } },
   ceti:     { name: 'Tau Ceti\u2019s comet disc', rate: 0.9, like: 'kuiper', mix: { comet: 0.3, ice: 0.25, kbo: 0.2, C: 0.15, M: 0.05, rubble: 0.05 } },
   trappist: { name: 'TRAPPIST-1 system', rate: 0.48, like: 'outer', mix: { S: 0.22, C: 0.28, ice: 0.18, M: 0.08, rubble: 0.12, D: 0.12 } },
+  gaiabh:   { name: 'Gaia BH1', rate: 0.3, like: 'outer', mix: { C: 0.3, S: 0.22, ice: 0.2, M: 0.1, rubble: 0.1, comet: 0.08 } },
   galcen:   { name: 'Galactic centre', rate: 0.36, like: 'belt', mix: { M: 0.22, S: 0.22, C: 0.18, ice: 0.16, rubble: 0.12, E: 0.1 } },
   intergal: { name: 'Intergalactic space', rate: 0.08, calm: 1, like: 'interstellar', mix: { kbo: 0.5, ice: 0.3, C: 0.2 } }
 };
@@ -357,7 +375,7 @@ export const WORLD_GROUPS = [
   ['Jupiter', ['jupiter', 'io', 'europa', 'ganimedes', 'calisto']], ['Saturn', ['saturno', 'tita', 'encelado']],
   ['Ice giants', ['urano', 'miranda', 'neptuno', 'tritao']], ['Beyond', ['plutao']]
 ];
-export const WORLD_GROUPS2 = [['Other stars', ['proxb', 'barnb', 'epserib', 'tauf', 'trap1e']], ['The galaxies', ['sgra', 'andromeda']]];
+export const WORLD_GROUPS2 = [['Other stars', ['proxb', 'barnb', 'epserib', 'tauf', 'trap1e']], ['Black holes', ['gaiabh1', 'sgra']], ['The galaxies', ['andromeda']]];
 export const WORLD = {
   sol: { day: '25 days at the equator, 34 at the poles', orbit: 'round the galaxy in about 230 million years', g: '274 m/s²', moons: '8 planets', temp: '5,500 °C surface · 15 million °C core', atm: 'Corona, over 1 million °C', ink: '#e0a040' },
   terra: { day: '24 h', orbit: '365.25 days', g: '9.8 m/s²', moons: '1', temp: '15 °C', atm: 'N₂ · O₂', ink: '#33507a' },
@@ -385,6 +403,7 @@ export const WORLD = {
   epserib: { day: 'Unknown', orbit: '7.4 years', g: 'Unknown', moons: 'Unknown', temp: '≈ −160 °C (est.)', atm: 'H₂ · He (est.)', ink: '#b08a5e' },
   tauf: { day: 'Unknown', orbit: '636 days', g: 'Unknown', moons: 'Unknown', temp: '≈ −70 °C (est.)', atm: 'Unknown', ink: '#8aa0b0' },
   trap1e: { day: 'Likely locked', orbit: '6.1 days', g: '8.0 m/s²', moons: 'None known', temp: '≈ −25 °C (est.)', atm: 'Unknown', ink: '#4a6a7a' },
+  gaiabh1: { rows: [['Mass', '\u2248 9.6 Suns'], ['Event horizon', '\u2248 57 km across'], ['Companion', 'Sun-like star \u00b7 186-day orbit'], ['Found', '2022 \u00b7 Gaia']], ink: '#8f9bb5' },
   sgra: { rows: [['Mass', '4 million Suns'], ['Event horizon', '≈ 25 million km'], ['Shadow imaged', 'May 2022'], ['Nearest star', 'S2 · 16-year orbit']], ink: '#d9a050' },
   andromeda: { rows: [['Stars', '≈ 1 trillion'], ['Diameter', '≈ 220,000 ly'], ['Approaching at', '110 km/s'], ['Proved a galaxy', '1923 · Hubble']], ink: '#c8b8d8' }
 };

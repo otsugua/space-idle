@@ -336,7 +336,7 @@ const SOL = { teff: 5772, rs: 1, a: 121 };
 function lightOf(id) {
   const b = BODIES[id];
   if (!b.v2) { const au = id === 'heliopausa' ? 121 : helioA(id); return { au, disk: 0.00465 / au, col: null }; }
-  if (b.deep) return { au: 1e6, disk: 0, col: null, none: 1 };
+  if (b.deep && !b.star) return { au: 1e6, disk: 0, col: null, none: 1 };
   const st = b.star;
   return { au: st.a / Math.sqrt(starLum(st)), disk: 0.00465 * st.rs / st.a, col: kelvin(st.teff) };
 }
@@ -362,7 +362,8 @@ const betaNow = () => S.trip && S.trip.star ? stateAt(S.trip.pr, tripP()).b : 0;
 const v2No = id => 'No. ' + pad2(21 + VOL2.indexOf(id));
 // the Galactic centre (1) or the space between galaxies (2) on the sky, and how much of it shows (g)
 function deepNow() {
-  const k = id => (BODIES[id] && BODIES[id].deep) || 0;
+  // a place with a black hole shows the hole itself (hole.js); the painted glow is only the fallback
+  const k = id => { const b = BODIES[id]; return !b || !b.deep || b.deep > 2 || (b.hole && holeOn()) ? 0 : b.deep; };
   if (!S.trip) return { kind: k(S.loc), g: k(S.loc) ? 1 : 0 };
   if (!S.trip.star) return { kind: 0, g: 0 };
   const p = tripP(), a = k(S.trip.from), b = k(S.trip.to);
@@ -1745,6 +1746,120 @@ function deepDirs(kind) {
 }
 // the way the ship flies (+x in the 3D world), in the sky's frame: for the light-speed effects
 const velW = () => norm(M3.mv(M3.tr(camRot(P0, 0)), M3.mv(Q0, [1, 0, 0])));
+// ---------- black holes: Sagittarius A* and Gaia BH1 (drawn by hole.js, described in data.js) ----------
+const holeOf = id => (BODIES[id] && BODIES[id].hole) || null;
+const holeOn = () => !!(R && R.holeOK && R.holeOK());
+const canView = id => !!(LOOK[id] || (holeOf(id) && holeOn()));
+// how finely the light is traced, by graphics level: step scale, most steps, octaves of gas texture, traced pixels, sky atlas size.
+// A slow device steps this down by itself before anything else in the picture (frame())
+const HOLE_Q = [[2, 150, 1, 0.16e6, 384], [1.6, 220, 2, 0.28e6, 512], [1.25, 300, 2, 0.5e6, 640], [1, 420, 3, 0.85e6, 768]];
+let holeLv = 3, holeSeen = 0;
+try { const v = localStorage.getItem('si-hole-auto'); if (v != null && +v >= 0 && +v <= 3) holeLv = +v; } catch (e) { }
+const holeLevel = () => Math.min(gfxLevel(), holeLv);
+const FACES = [ // rows: right, up, back, for cameras looking along +x, -x, +y, -y, +z, -z
+  [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+  [[1, 0, 0], [0, 0, 1], [0, -1, 0]], [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+  [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], [[1, 0, 0], [0, 1, 0], [0, 0, 1]]];
+// how the sky sits in the 3D world (rows): the world direction of a point on the sky map is this times its direction
+const skyTurnM = cam => { const c = Math.cos(cam.lon), sn = Math.sin(cam.lon), B = [[-c, -sn, 0], [0, 0, 1], [sn, -c, 0]]; return cam.M ? M3.mul(cam.M, B) : B; };
+const HK = { key: '', t: -9, W0: null };
+// a star beside the hole, as a bare disc (no glare): the hole bends the star's light, not the camera's
+function holeStar(cam, dir, rad, col) {
+  const p = M3.mv(cam.C, dir); if (p[2] > -0.02) return;
+  const k = cam.f / -p[2], dk = rad * cam.f;
+  R.drawSun(cam.x + p[0] * k, cam.y - p[1] * k, dk, Math.max(2, dk * 0.3), 0, col);
+}
+// the hole to draw on the game screen and how near it is (1 = parked beside it)
+function holeHere() {
+  if (!S.trip) return holeOf(S.loc) ? { id: S.loc, k: 1 } : null;
+  if (!S.trip.star) return null;
+  const p = tripP(), durS = S.trip.dur / 1000, pShow = Math.max(0.88, 1 - 25 / durS), pGone = Math.min(0.06, 6 / durS);
+  if (holeOf(S.trip.to) && p > pShow) return { id: S.trip.to, k: sstep(pShow, 1, p) };
+  if (holeOf(S.trip.from) && p < pGone) return { id: S.trip.from, k: 1 - sstep(0, pGone, p) };
+  return null;
+}
+// o: tag, A (where the hole is, a direction in the world), D (how far, Rs), n (the disc's axis), star (a direction or null)
+function holeDraw(cam, sA, id, o) {
+  const h = holeOf(id), q = HOLE_Q[holeLevel()], S2 = q[4], th = Math.tan(47.5 * Math.PI / 180), Wn = skyTurnM(cam);
+  const col = h.comp ? kelvin(BODIES[id].star.teff) : null;
+  if (o.star) holeStar(cam, o.star, h.comp, col);
+  // the sky all round, for light that comes from off the screen: drawn again only when it changes
+  const key = [o.tag, id, S2, obsNow().map(x => x.toFixed(2)).join(), (sA[3] || 0).toFixed(2), R.skyDone && R.skyDone() ? 1 : 0, o.star ? Wn.flat().concat(o.star).map(x => x.toFixed(3)).join() : ''].join('|');
+  if (key !== HK.key && (!HK.W0 || HK.tag !== o.tag || t - HK.t > 0.7)) {
+    R.atlasBegin(S2);
+    FACES.forEach((C, i) => { R.atlasFace(i); const fc = { C, lon: cam.lon, M: cam.M, f: (S2 / 2) / th, x: S2 / 2, y: S2 / 2 }; skyDraw(fc, ...sA); if (o.star) holeStar(fc, o.star, h.comp, col); R.atlasStore(i); });
+    R.atlasEnd(); Object.assign(HK, { key, t, W0: Wn, tag: o.tag });
+  }
+  const A = o.A, D = o.D, n = o.n, e1 = norm(vsub(A, vsc(n, vdot(n, A))));
+  const disc = h.disc || [0, 0, 0, 0];
+  // time by the hole's own clock (one unit is the time light takes to cross its radius), run faster to be seen
+  const T = h.disc ? (performance.now() / 1000 * h.lapse / h.rs) % 20000 : 0;
+  let spot = [0, 0, 0, 1];
+  if (h.spot) {
+    // a flare: a blob of hot gas that circles the hole a couple of times and fades, as the GRAVITY instrument saw in 2018
+    const cyc = T / 190, x = cyc - Math.floor(cyc), env = sstep(0, 0.12, x) * (1 - sstep(0.62, 0.86, x));
+    const r = h.spot[0] + 0.9 * Math.sin(Math.floor(cyc) * 2.4);
+    spot = [r, Math.floor(cyc) * 1.9 + Math.sqrt(0.5 / (r * r * r)) * T, h.spot[1] * env, h.spot[2]];
+  }
+  const px = R.size ? R.size() : [W, H];
+  R.drawHole(cam, { pos: vsc(A, -D), n, e1, diskG: disc, diskL: h.light || [6000, 1, 3, 1], t: T, spot, tanA: th, far: Math.max(3 * D, 120),
+    rot: M3.mul(Wn, M3.tr(HK.W0)), q: [q[0], q[1], h.disc ? Math.max(disc[1] * 1.2 + 2, 12) : 14, q[2]], scale: Math.sqrt(q[3] / Math.max(1, px[0] * px[1])) });
+  holeSeen = t;
+}
+// on the game screen: straight ahead of the ship, like the planets; the disc lies level, tipped a little towards the camera
+function holeMain(cam, sA) {
+  const hh = holeHere(); if (!hh || !holeOn()) return;
+  const h = holeOf(hh.id), Ct = M3.tr(camRot(P0, 0)), f = focal(), nz = noseAt();
+  const A = norm(M3.mv(Ct, norm([(nz.x - CV.cx) / f, (CV.cy - nz.y) / f, -1])));
+  const up = norm(M3.mv(Ct, [0, 1, 0])), upP = norm(vsub(up, vsc(A, vdot(A, up))));
+  const n = norm(vadd(vsc(upP, Math.cos(h.incl || 0)), vsc(A, -Math.sin(h.incl || 0))));
+  const D = h.d * (1 + 45 * (1 - hh.k) * (1 - hh.k));
+  holeDraw(cam, sA, hh.id, { tag: 'main', A, D, n, star: null });
+  // where it is on the screen, and how wide the ring of bent light round it: a small hole gets faint marks (render())
+  const pc = M3.mv(cam.C, A);
+  HK.mark = pc[2] < -0.05 ? { id: hh.id, x: cam.x + pc[0] * cam.f / -pc[2], y: cam.y - pc[1] * cam.f / -pc[2], r: Math.sqrt(2 / D) * cam.f, at: t } : null;
+}
+// in the viewer: the camera circles the hole; the disc and the companion star keep their places in the world
+const holeStarDir = () => {
+  // Gaia BH1's companion, put in front of the bright middle of the Milky Way
+  const at = window.__holeStar || [8, 30];
+  return norm(M3.mv(skyTurnM(mainCam()), skyOfGal(at[0], at[1])));
+};
+function holeView(cam, C, id) {
+  const h = holeOf(id), A = vsc(C[2], -1), star = h.comp ? view.star || holeStarDir() : null;
+  holeDraw(cam, [0.9, [1, 1, 1], 0.9, 0], id, { tag: 'view', A, D: h.dv, n: [0, 1, 0], star });
+  if (!star) return;
+  const cb = clamp(vdot(A, star), -1, 1), beta = Math.acos(cb), tE = Math.sqrt(2 / h.dv);
+  // the camera's own glare round the star, laid where the hole shifts its brighter image to (not when it is drawn out into a ring)
+  if (beta > 1e-4) {
+    const th = (beta + Math.sqrt(beta * beta + 4 * tE * tE)) / 2, u = norm(vsub(star, vsc(A, cb)));
+    const pc = M3.mv(cam.C, vadd(vsc(A, Math.cos(th)), vsc(u, Math.sin(th))));
+    if (pc[2] < -0.02) { const k = cam.f / -pc[2]; R.drawSun(cam.x + pc[0] * k, cam.y - pc[1] * k, 0.5, 20 * uiScale(), 0.3 * sstep(tE * 0.5, tE * 1.6, beta), kelvin(BODIES[id].star.teff)); }
+  }
+  // left alone, the view drifts: the star slides behind the hole and its light is drawn out into a ring (the ship's own
+  // nine-second orbit does this, here slowed several hundred times)
+  const d = Math.min(0.05, Math.max(0, t - (view.tp || t))); view.tp = t;
+  if (t - (view.touch || -9) > 3) {
+    if (beta > 0.2 && beta > (view.b0 || 0)) view.drift = -(view.drift || 1);
+    view.yaw += (view.drift || 1) * 0.006 * clamp(beta / 0.05, 0.22, 1) * d;   // slower while the ring forms
+  }
+  view.b0 = beta;
+}
+// the viewer's first look at a hole: the disc nearly edge-on, or the companion star a little to one side
+function holeStartView(id) {
+  const hl = holeOf(id); view.star = null; view.drift = 1; view.b0 = 0;
+  view.zoom = hl.zoom[2]; view.pitch = hl.pitch; view.yaw = 0;
+  if (!hl.comp) return;
+  view.star = holeStarDir();
+  const up = Math.abs(view.star[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], sd = norm(vcross(view.star, up));
+  Object.assign(view, lookAlong(norm(vadd(view.star, vadd(vsc(sd, 0.085), vsc(norm(vcross(sd, view.star)), 0.002))))));
+  // drift towards the star first
+  const ang = y => Math.acos(clamp(vdot(vsc(camRot(view.pitch, y)[2], -1), view.star), -1, 1));
+  view.drift = ang(view.yaw + 0.01) < ang(view.yaw - 0.01) ? 1 : -1;
+}
+// the camera's turn (pitch, yaw) that looks along a direction in the world
+const lookAlong = d => ({ pitch: clamp(Math.asin(clamp(-d[1], -1, 1)), -1.45, 1.45), yaw: Math.atan2(-d[0], -d[2]) });
+
 function skyDraw(cam, gSky, tint, gStars, beta) {
   const dp = deepNow(), sk = skyFrame(cam);
   R.setObs(obsNow());
@@ -1925,7 +2040,10 @@ function render() {
       let ok = true;
       if (view.id) {
         const C = camRot(view.pitch, view.yaw), V = M3.mul(view.C0, M3.tr(C));
-        const cam = { C, lon: view.lon, M: skyMat(), f: focal(), x: view.x, y: view.y };
+        const hv = holeOf(view.id) && holeOn();
+        // a black hole is looked at through a long lens: the zoom changes the lens, not the size of a globe
+        const cam = { C, lon: view.lon, M: skyMat(), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
+        if (hv) { skyDraw(cam, 0.9, [1, 1, 1], 0.9, 0); holeView(cam, C, view.id); R.finish(0); $('vMsg').hidden = true; F.clear(); return; }
         R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
         const Lv = M3.mv(M3.tr(V), VIEW_L), vl = lightOf(view.id), sa = vl.au;
@@ -1958,7 +2076,7 @@ function render() {
       cam = { C: blendRot(cam.C, C, e), lon: cam.lon + wrapPi(view.lon - cam.lon) * e, M: cam.M, f: cam.f, x: lerp(cam.x, view.x, e), y: lerp(cam.y, view.y, e) };
     }
     if (mapOpen && !moving) { mapStep(); MAP.camUpdate(); mapSkyDraw(mapSkyCam()); }
-    else skyDraw(cam, lerp(0.85 + lg * 0.45, 0.9, e), tint, lerp(0.8 + lg * 0.4, 0.9, e), betaNow() * (1 - e));
+    else { const sA = [lerp(0.85 + lg * 0.45, 0.9, e), tint, lerp(0.8 + lg * 0.4, 0.9, e), betaNow() * (1 - e)]; skyDraw(cam, ...sA); holeMain(cam, sA); }
     const disk = sl.disk * M, sun = reproj(sunX, sunY);
     const cs = compSun();
     const Lr = M3.mv(CV.rel, L), shown = shownPoses();
@@ -2061,6 +2179,13 @@ function render() {
       }
       ctx.globalAlpha = 1;
     }
+    // a black hole too small to notice: marks round the ring of light it bends, and its name
+    if (!hudOff && S.started && HK.mark && t - HK.mark.at < 0.2 && HK.mark.r < 110 && hz <= 0) {
+      const m = HK.mark, s = Math.max(14, m.r + 10);
+      ctx.globalAlpha = 0.5; F.brackets(m.x - s, m.y - s, m.x + s, m.y + s, 6, F.CREAM, 1.2);
+      ctx.font = SPOT; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = F.CREAM; ctx.fillText(BODIES[m.id].name.replace(/^The /, '').toUpperCase(), m.x + s + 6, m.y - s + 8);
+      ctx.globalAlpha = 1;
+    }
     // big stones in a stream get red brackets
     for (const o of rocks) if (o.big && o.state === 'free' && o.z > 0.3) { const s = Math.max(12, o.r * 1.4) + Math.sin(t * 6) * 2; ctx.globalAlpha = 0.85 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.6); ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.fillText('Big stone', o.x + s + 4, o.y - s + 8); ctx.globalAlpha = 1; }
     if (hz <= 0) drawHazards(ctx, rockA);
@@ -2119,7 +2244,9 @@ function frame(now) {
   if (slow > 3) {
     // first the glow, then the resolution, then the fine detail
     const g = G ? G.gfx() : 0, drop = n => { G.setGfx(n); try { localStorage.setItem('si-gfx-auto', n); } catch (e) { } };
-    if (gfxAuto() && g > 2) drop(2);
+    // beside a black hole it is the traced light that costs: make that coarser first, and leave the rest of the picture alone
+    if (t - holeSeen < 0.5 && holeLevel() > 0) { holeLv = holeLevel() - 1; try { localStorage.setItem('si-hole-auto', holeLv); } catch (e) { } }
+    else if (gfxAuto() && g > 2) drop(2);
     else if (Q > 1) { qMax = QSTEPS.find(q => q < Q) || 1; resize(); }
     else if (gfxAuto() && g > 1) drop(1);
     slow = 0;
@@ -2257,14 +2384,14 @@ function mapSelect(id) {
 const auTxt = a => (a < 1.5 ? nf(a, 2) : nf(a, a < 10 ? 1 : 0)) + ' AU from the Sun';
 function mapChip(id, on, note, ok = true) {
   const b = BODIES[id];
-  return `<button class="mchip${on ? ' on' : ''}${ok ? '' : ' no'}" data-id="${id}">${esc(b.v2 && b.star ? b.star.name : b.name.replace(/^The /, ''))}${note ? `<i>${esc(note)}</i>` : ''}</button>`;
+  return `<button class="mchip${on ? ' on' : ''}${ok ? '' : ' no'}" data-id="${id}">${esc(b.v2 && b.star && !b.deep ? b.star.name : b.name.replace(/^The /, ''))}${note ? `<i>${esc(note)}</i>` : ''}</button>`;
 }
 function renderMapCard() {
   const here = mapHere(), fid = sel || here, b = BODIES[fid], v2 = !!b.v2 || (fid === 'heliopausa' && inV2());
   const vis = S.visited.includes(fid), un = unlocked(fid);
   $('mapKick').textContent = S.trip && fid === here ? 'Where you are going' : fid === here ? 'You are here' : vis ? 'Visited' : un ? 'Destination' : 'Not yet';
   $('mapTitle').textContent = b.name;
-  let h = `<p class="msub">${esc(b.star && b.v2 ? b.star.name + ' · ' + fLy(b.ly) : b.sub)}${!b.v2 && b.a && fid !== 'sol' ? ' · ' + auTxt(fid === 'heliopausa' ? 121 : helioA(fid)) : ''}</p>`;
+  let h = `<p class="msub">${esc(b.star && b.v2 && !b.deep ? b.star.name + ' · ' + fLy(b.ly) : b.deep ? b.sub + ' · ' + fLy(b.ly) : b.sub)}${!b.v2 && b.a && fid !== 'sol' ? ' · ' + auTxt(fid === 'heliopausa' ? 121 : helioA(fid)) : ''}</p>`;
   const age = ageNow();
   if (S.trip) {
     const tr = S.trip;
@@ -2448,10 +2575,10 @@ function renderMap2() {
   VOL2.forEach(id => {
     const b = BODIES[id], x = at(id), v = S.visited.includes(id), un = unlocked(id);
     const r = b.deep ? 5 : 3.2;
-    if (b.deep) sv += `<ellipse cx="${x}" cy="${Y}" rx="${r + 3}" ry="${r - 1.5}" fill="${v ? C.cream : C.ink}" stroke="${v || un ? C.cream : C.slate}" stroke-width="1.5"/>`;
+    if (b.deep && b.deep < 3) sv += `<ellipse cx="${x}" cy="${Y}" rx="${r + 3}" ry="${r - 1.5}" fill="${v ? C.cream : C.ink}" stroke="${v || un ? C.cream : C.slate}" stroke-width="1.5"/>`;
     else sv += `<circle cx="${x}" cy="${Y}" r="${r}" fill="${v ? C.cream : C.ink}" stroke="${v || un ? C.cream : C.slate}" stroke-width="1.5"/>`;
     if (id === here) sv += `<circle cx="${x}" cy="${Y}" r="${r + 6}" fill="none" stroke="${C.verm}" stroke-width="2"/>`;
-    if (un || v) labels.push({ id, x, r, name: (b.star ? b.star.name : b.name.replace(/^The /, '')).toUpperCase(), col: id === sel ? C.verm : v ? C.cream : C.soft });
+    if (un || v) labels.push({ id, x, r, name: (b.star && !b.deep ? b.star.name : b.name.replace(/^The /, '')).toUpperCase(), col: id === sel ? C.verm : v ? C.cream : C.soft });
   });
   const edge = [-1e9, -1e9];
   for (const l of labels.sort((a, b) => a.x - b.x)) {
@@ -2713,7 +2840,7 @@ function showCard(id, tr) {
     ['Age', nf(Math.floor(S.age + S.days / 365.25), 0)], ['Propellant', fT(S.res.prop)], ['Objects caught', nf(S.caught, 0)]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('cGo').textContent = id === 'heliopausa' ? 'See the end' : 'Continue';
-  $('cView').hidden = !LOOK[id];
+  $('cView').hidden = !canView(id);
   $('card').hidden = false;
   $('card').scrollTop = 0;
   fitText($('cName'));
@@ -2726,11 +2853,11 @@ function showCard2(id, tr) {
   $('cSub').textContent = b.sub + (b.kind === 'exo' ? ' · artist\u2019s impression' : '');
   $('cTrip').textContent = tr && tr.pr ? `${fYears(tr.pr.tau)} on board · ${fYears(tr.pr.te)} on Earth · ${fLy(tr.pr.d)}` : '';
   $('cFacts').innerHTML = b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
-  const first = b.star ? ['Star', b.star.name] : w.rows[0];
+  const first = b.star && !b.deep ? ['Star', b.star.name] : w.rows[0];
   $('cData').innerHTML = [['From the Sun', fLy(b.ly)], ['Light from home takes', fYears(b.ly)], first, ['Age', nf(age, 0)], ['On Earth', earthYear()], ['Objects caught', nf(S.caught, 0)]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('cGo').textContent = id === 'andromeda' ? 'See the end' : 'Continue';
-  $('cView').hidden = !LOOK[id];
+  $('cView').hidden = !canView(id);
   $('card').hidden = false; $('card').scrollTop = 0;
   fitText($('cName'));
   $('cGo').focus({ preventScroll: true });
@@ -3045,8 +3172,9 @@ function renderCat() {
       <div class="data">${rows.map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div>
       ${b.kind === 'exo' ? '<p class="cnote">Artist\u2019s impression: nobody has seen this planet\u2019s surface.</p>' : ''}
       ${v ? '<ol>' + b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${esc(f)}</span></li>`).join('') + '</ol>' : '<p class="cnote">Visit ' + esc(nm(id)) + ' to unlock three facts about it.</p>'}
-      <div class="sp"></div>${LOOK[id] ? '<button class="btn" id="catView">Open in 3D viewer</button>' : ''}`;
+      <div class="sp"></div>${canView(id) ? '<button class="btn" id="catView">Open in 3D viewer</button>' : ''}`;
     if ($('catView')) $('catView').onclick = () => openViewer(id);
+    { const gh = $('catStage') && $('catStage').querySelector('.ghost'); if (gh) gh.hidden = !LOOK[id]; }   // nothing to turn where there is no globe
     if (!LOOK[id] && view.mode === 'cat') view.id = null;
     // the planet turns in the middle of the screen, behind the catalogue
     if (wide() && LOOK[id]) {
@@ -3238,13 +3366,13 @@ function dragRotate(el, onZoom) {
       if (pinch) onZoom(d / pinch); pinch = d; return;
     }
     // the camera circles the world: the world, the Sun and the whole sky turn together
-    const k = 1.1 / (view.R * Math.max(view.zoom, 0.8));
+    const k = 1.1 / (view.R * Math.max(view.zoom, 0.8)); view.touch = t;
     view.yaw -= (e.clientX - p[0]) * k; view.pitch = clamp(view.pitch + (e.clientY - p[1]) * k, -1.45, 1.45);
     pts.set(e.pointerId, [e.clientX, e.clientY]);
   };
   el.onpointerup = el.onpointercancel = e => { pts.delete(e.pointerId); pinch = 0; };
 }
-function zoomBy(f) { view.zoom = clamp(view.zoom * f, 0.3, 6); $('vKick').textContent = 'World viewer · zoom ×' + nf(view.zoom, 1); }
+function zoomBy(f) { const z = (holeOf(view.id) || {}).zoom || [0.3, 6]; view.zoom = clamp(view.zoom * f, z[0], z[1]); $('vKick').textContent = 'World viewer · zoom ×' + nf(view.zoom, 1); }
 function openViewer(id) {
   closeSheets(); hint('');
   const b = BODIES[id];
@@ -3256,10 +3384,13 @@ function openViewer(id) {
   Object.assign(view, { id, mode: 'viewer', back: !$('cat').hidden, x: W / 2, y: H * 0.5, R: fitR(id, W, H), zoom: 1, spin: VIEW[id] ? VIEW[id].a0 : 0, tx: 0.25 }, view.mode === 'cat' && view.id === id ? {} : viewStart());
   if (hero) { view.spin = (VIEW[id] ? VIEW[id].a0 : 0) - t * 0.004 * (b.spin || 1); vt.k = 0; vt.dir = 1; }
   else { vt.k = 1; vt.dir = 0; }
+  const hl = holeOf(id); view.star = null;
+  if (hl) holeStartView(id);
+  $('vNote').textContent = hl ? hl.note : ''; $('vNote').hidden = !hl;
   zoomBy(1);
   $('cat').hidden = true;
   $('viewer').hidden = false; viewerUI(true, hero ? 600 : 0); overlay();
-  R && R.want(id, true);
+  R && LOOK[id] && R.want(id, true);
   if (!S.hints.viewer) S.hints.viewer = 1;
   sfx.tap();
 }
@@ -3294,7 +3425,7 @@ dragRotate($('viewer'), zoomBy);
 $('viewer').addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
 $('vIn').onclick = e => { e.stopPropagation(); zoomBy(1.4); };
 $('vOut').onclick = e => { e.stopPropagation(); zoomBy(1 / 1.4); };
-$('vReset').onclick = e => { e.stopPropagation(); view.zoom = 1; view.yaw = 0; view.pitch = P0; zoomBy(1); };
+$('vReset').onclick = e => { e.stopPropagation(); view.zoom = 1; view.yaw = 0; view.pitch = P0; if (holeOf(view.id)) holeStartView(view.id); zoomBy(1); };
 $('vClose').onclick = e => { e.stopPropagation(); closeViewer(); };
 ['vIn', 'vOut', 'vReset', 'vClose', 'vHud'].forEach(k => $(k).addEventListener('pointerdown', e => e.stopPropagation()));
 $('gTog').onclick = () => { const e = $('goals'); if (e.classList.contains('min')) showGoals(8000); else { clearTimeout(goalT); e.classList.add('min'); $('gTog').setAttribute('aria-expanded', 'false'); } sfx.tap(); };
@@ -3370,7 +3501,7 @@ if (location.search.includes('debug')) window.__si = {
   goto: (id, lv) => { S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
   star: (to, p) => { S.res.prop = UPG.tank.lv[S.lv.tank - 1].cap; departStar(to); if (S.trip) { S.trip.t0 = Date.now() - p * S.trip.dur; } return S.trip; },
   starCheck, renderMap, earthDays, deepNow, sunNow, betaNow, showCard, showFinale, showEnd,
-  obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, noseAt: () => noseAt(), skyW, nearStars, velW, endTurn: () => { skyTurn = null; }, glowLog: () => glowLog,
+  obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, holeHere, holeLevel, setHoleLv: n => { holeLv = n; }, lookAlong, camRot, holeStarDir, canView, noseAt: () => noseAt(), skyW, nearStars, velW, endTurn: () => { skyTurn = null; }, glowLog: () => glowLog,
   // the incremental economy
   mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
   hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),

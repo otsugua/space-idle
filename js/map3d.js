@@ -348,7 +348,20 @@ export function createMap3D(G, R) {
     g.add(buildAndromeda(and, dA, rnd, gauss));
     g.add(ribbon([sun, and], lineMat(PAL.soft || 0xb9b0a0, 1.2, 0.35, 0.25, 0.35)));
     label('Andromeda', and.clone().add(V(0, 6, 0)), st.sel === 'andromeda' ? 'sel' : st.visited.includes('andromeda') ? 'vis' : 'un', '2.5 million ly · drawn much nearer');
-    const hereP = st.here === 'sgra' ? V(0, 0, 0) : st.here === 'andromeda' ? and.clone() : sun.clone();
+    // Gaia BH1, the nearest known black hole: in its true direction (galactic longitude 22.6°, latitude +18°), but drawn
+    // five times farther out than it is, or it would hide under the Sun's own mark (1,560 ly is 0.6 of a unit here)
+    const lG = 22.63 * D2R, bG = 18.05 * D2R;
+    const dG = cdir.clone().multiplyScalar(Math.cos(bG) * Math.cos(lG)).add(side.clone().multiplyScalar(Math.cos(bG) * Math.sin(lG))).add(V(0, Math.sin(bG), 0)).normalize();
+    const gbh = sun.clone().add(dG.multiplyScalar(3));
+    if (BODIES.gaiabh1) {
+      const selG = st.sel === 'gaiabh1', visG = st.visited.includes('gaiabh1');
+      g.add(points([{ p: [gbh.x, gbh.y, gbh.z], c: [0.75, 0.82, 1], s: 9 }], 1, true));
+      g.add(ribbon(circle(gbh, 0.28, 32), lineMat(selG ? (PAL.verm || 0xe0592f) : (PAL.cream || 0xf2e8d3), 1.2, selG ? 1 : 0.7), true));
+      g.add(ribbon([sun, gbh], lineMat(PAL.soft || 0xb9b0a0, 1, 0.4, 0.2, 0.2)));
+      label('Gaia BH1', gbh.clone().add(V(0, -1.5, 0)), selG ? 'sel' : visG ? 'vis' : 'un', '1,560 ly · drawn farther out');
+      picks.push({ id: 'gaiabh1', p: gbh.clone(), w: 1 });
+    }
+    const hereP = st.here === 'sgra' ? V(0, 0, 0) : st.here === 'andromeda' ? and.clone() : st.here === 'gaiabh1' ? gbh.clone() : sun.clone();
     picks.push({ id: 'sgra', p: V(0, 0, 0), w: 1 }, { id: 'andromeda', p: and.clone(), w: 1 }, { id: '@here', p: hereP, w: 0 });
     label('The Milky Way', V(0, 0, 50000 * K + 1.5), 'zone', 'about 100,000 light-years across');
     return g;

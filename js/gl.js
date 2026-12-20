@@ -1,5 +1,6 @@
 // Renderizador WebGL: céu, estrelas, Sol e corpos com mapas procedimentais gerados na GPU.
 import { VS_QUAD, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS } from './shaders.js';
+import { HOLE_FS, HOLE_MIX_FS } from './hole.js';
 import { EARTH_MASK } from './earthmask.js';
 import { brightStars, N_BRIGHT, EXTRA, skyOfGal } from './catalog.js';
 
@@ -38,7 +39,8 @@ export const BODY_COLOR = {
   ceres: [0.3, 0.3, 0.3], jupiter: [0.8, 0.7, 0.55], io: [0.85, 0.75, 0.4], europa: [0.8, 0.75, 0.65], ganimedes: [0.5, 0.47, 0.42],
   calisto: [0.3, 0.27, 0.24], saturno: [0.85, 0.76, 0.58], tita: [0.85, 0.6, 0.28], encelado: [0.95, 0.95, 0.96], urano: [0.65, 0.85, 0.88],
   miranda: [0.6, 0.6, 0.6], neptuno: [0.38, 0.56, 0.84], tritao: [0.8, 0.75, 0.7], plutao: [0.78, 0.65, 0.52], sol: [1, 0.5, 0.14],
-  proxb: [0.55, 0.5, 0.5], barnb: [0.35, 0.3, 0.28], epserib: [0.75, 0.68, 0.58], tauf: [0.75, 0.8, 0.85], trap1e: [0.35, 0.45, 0.55]
+  proxb: [0.55, 0.5, 0.5], barnb: [0.35, 0.3, 0.28], epserib: [0.75, 0.68, 0.58], tauf: [0.75, 0.8, 0.85], trap1e: [0.35, 0.45, 0.55],
+  sgra: [1, 0.7, 0.38]   // the glow of the gas round the black hole
 };
 
 // ---------- matrizes 3x3 (linha-maior) ----------
@@ -460,15 +462,80 @@ export function createGL(canvas) {
     return true;
   }
 
+  // ---------- black holes (hole.js) ----------
+  // compiled the first time one is drawn; if this device can't, the game carries on without
+  let holeP = null, holeBad = false, atlas = null, aFace = null, aSaved = null, lensH = null, lensF = null;
+  function holeOK() {
+    if (holeBad) return false;
+    if (!holeP) try { holeP = { a: program(VS_QUAD, NOISE + HOLE_FS), b: program(VS_QUAD, NOISE + HOLE_MIX_FS) }; }
+    catch (e) { holeBad = true; console.warn('black hole shader', e); return false; }
+    return true;
+  }
+  // the whole sky round the camera, six 95° faces in one texture (3S × 2S), for light that bends back from off the screen
+  function atlasBegin(S) {
+    if (!atlas || atlas.S !== S) {
+      if (atlas) { gl.deleteTexture(atlas.tex); gl.deleteTexture(aFace.tex); gl.deleteFramebuffer(aFace.fbo); }
+      atlas = { tex: tex(3 * S, 2 * S, gl.CLAMP_TO_EDGE), S };
+      const ft = tex(S, S, gl.CLAMP_TO_EDGE); aFace = { tex: ft, fbo: fboFor(ft) };
+    }
+    aSaved = { W, H, dpr, scene }; W = S; H = S; dpr = 1; scene = aFace;
+  }
+  function atlasFace() { gl.bindFramebuffer(gl.FRAMEBUFFER, aFace.fbo); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  function atlasStore(i) {
+    const S = atlas.S; gl.bindFramebuffer(gl.FRAMEBUFFER, aFace.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, atlas.tex); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, (i % 3) * S, Math.floor(i / 3) * S, 0, 0, S, S);
+  }
+  function atlasEnd() { ({ W, H, dpr, scene } = aSaved); aSaved = null; gl.viewport(0, 0, W, H); gl.bindFramebuffer(gl.FRAMEBUFFER, scene ? scene.fbo : null); }
+  // o: pos (the camera from the hole, Rs), n (the disc's axis), e1, diskG, diskL, t, spot, tanA, far, rot,
+  // q (step scale, most steps, one-step bend past this impact parameter, noise octaves), scale (of the traced picture)
+  function drawHole(cam, o) {
+    if (!scene || !atlas || !holeOK()) return false;
+    const s = Math.min(1, Math.max(0.2, o.scale || 1)), lw = Math.max(1, Math.round(W * s)), lh = Math.max(1, Math.round(H * s));
+    const mk = (w, h, old) => {
+      if (old && old.w === w && old.h === h) return old;
+      if (old) { gl.deleteTexture(old.tex); gl.deleteFramebuffer(old.fbo); }
+      const t = tex(w, h, gl.CLAMP_TO_EDGE); return { tex: t, fbo: fboFor(t), w, h };
+    };
+    lensH = mk(lw, lh, lensH); lensF = mk(W, H, lensF);
+    gl.disable(gl.BLEND);
+    const set = (pr, lens) => {
+      useQuad(pr);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, scene.tex); gl.uniform1i(pr.u.uScene, 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, atlas.tex); gl.uniform1i(pr.u.uAtlas, 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, lens ? lensH.tex : null); if (pr.u.uLens) gl.uniform1i(pr.u.uLens, 2);
+      gl.uniform2f(pr.u.uRes, W, H); gl.uniform4f(pr.u.uRect, 0, 0, W, H);
+      gl.uniform2f(pr.u.uC, cam.x * dpr, H - cam.y * dpr); gl.uniform1f(pr.u.uF, cam.f * dpr);
+      gl.uniformMatrix3fv(pr.u.uCw, false, colMajor(cam.C));
+      gl.uniform3fv(pr.u.uPos, o.pos); if (pr.u.uN) { gl.uniform3fv(pr.u.uN, o.n); gl.uniform3fv(pr.u.uE1, o.e1); }
+      if (pr.u.uDiskG) gl.uniform4fv(pr.u.uDiskG, o.diskG); if (pr.u.uDiskL) gl.uniform4fv(pr.u.uDiskL, o.diskL);
+      if (pr.u.uT) gl.uniform1f(pr.u.uT, o.t || 0); if (pr.u.uSpot) gl.uniform4fv(pr.u.uSpot, o.spot || [0, 0, 0, 1]);
+      gl.uniform1f(pr.u.uTanA, o.tanA); if (pr.u.uFar) gl.uniform1f(pr.u.uFar, o.far);
+      gl.uniformMatrix3fv(pr.u.uRot, false, colMajor(o.rot || [[1, 0, 0], [0, 1, 0], [0, 0, 1]]));
+      gl.uniform4fv(pr.u.uQ, o.q || [1, 420, 10, 3]); gl.uniform1f(pr.u.uS, s); if (pr.u.uLensRes) gl.uniform2f(pr.u.uLensRes, lw, lh);
+    };
+    // 1: the light near the hole, traced
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lensH.fbo); gl.viewport(0, 0, lw, lh);
+    set(holeP.a); gl.drawArrays(gl.TRIANGLES, 0, 6);
+    // 2: everything at full size, the rest of the sky bent in one step; then back into the scene
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lensF.fbo); gl.viewport(0, 0, W, H);
+    set(holeP.b, true); gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.bindTexture(gl.TEXTURE_2D, scene.tex); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, W, H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+    return true;
+  }
+
   canvas.addEventListener('webglcontextlost', ev => { ev.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => {
-    lost = false; bodies.clear(); queue.length = 0; progs = {}; scene = null; init(); resize(W, H, dpr);
+    lost = false; bodies.clear(); queue.length = 0; progs = {}; scene = null; holeP = null; atlas = null; lensH = null; lensF = null; init(); resize(W, H, dpr);
   });
 
   init();
 
   return {
     setReal: n => { real = n; },
+    holeOK, atlasBegin, atlasFace, atlasStore, atlasEnd, drawHole,
+    size: () => [W, H], skyDone: () => !!(sky && sky.done),
     setSky: n => { if ((n > 0) !== (skyM > 0) && sky) { sky.row = 0; sky.done = false; } skyM = n; },
     setMotion: (v, b) => { mot = { v, b: Math.min(0.995, Math.max(0, b)) }; },
     setObs: p => { obs = p; },

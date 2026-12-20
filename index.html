@@ -116,7 +116,7 @@ body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opac
 #vHud{position:absolute;right:calc(var(--gr) + 54px);top:var(--gt)}
 #vShot{position:absolute;right:calc(var(--gr) + 108px);top:var(--gt)}
 #viewer.nohud #vShot{right:calc(var(--gr) + 54px)}
-#viewer.nohud .vt,#viewer.nohud .vb,#viewer.nohud #vHint,#viewer.nohud #vClose{opacity:0;pointer-events:none;visibility:hidden}
+#viewer.nohud .vt,#viewer.nohud .vb,#viewer.nohud #vHint,#viewer.nohud #vNote,#viewer.nohud #vClose{opacity:0;pointer-events:none;visibility:hidden}
 #viewer.nohud #vHud{right:var(--gr)}
 #hint,#toast{position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:min(92vw,560px);padding:9px 16px;background:var(--ink);border:1.5px solid var(--cream);font:400 14px/1.45 var(--fm);text-align:center}
 #hint::before{content:"▸ ";color:var(--verm)}
@@ -568,6 +568,7 @@ body.over #ui,body.over #hangar,body.over #card,body.over #fx{visibility:hidden;
 #goals.min #gPips{margin-left:0}
 body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #goals{display:none}
 #vMsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--ink);padding:6px 12px;font:400 13px var(--fm)}
+#vNote{position:absolute;left:50%;bottom:calc(var(--gb) + 82px);transform:translateX(-50%);max-width:calc(100% - 40px);text-align:center;font:400 11px var(--fm);letter-spacing:.04em;color:var(--cream);opacity:.8;text-shadow:0 0 6px var(--ink)}
 #vHint{position:absolute;left:50%;bottom:calc(var(--gb) + 60px);transform:translateX(-50%);font:400 12px var(--fm);color:var(--soft);white-space:nowrap;text-shadow:0 0 6px var(--ink)}
 .cbtn{margin-top:10px;width:100%}
 
@@ -908,6 +909,7 @@ body.nohud #uiFrame,body.over #uiFrame,body.travel:not(.peek) #uiFrame i:nth-chi
   <button id="vShot" class="icon shot" aria-label="Save this view as a picture" title="Save this view as a picture (P)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 6.5h3.2l1.5-2.2h5.6l1.5 2.2h3.2v9.2h-15z"/><circle cx="10" cy="11" r="3.1"/></svg></button>
   <button id="vHud" class="icon hud" aria-label="Hide the interface" aria-pressed="false"><svg class="on" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/></svg><svg class="off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/><path d="M3 17 17 3"/></svg></button>
   <p id="vMsg" hidden>Generating…</p>
+  <p id="vNote" hidden></p>
   <p id="vHint">Drag to turn · pinch or scroll to zoom</p>
   <div class="vb">
     <button id="vOut" class="icon" aria-label="Zoom out">−</button>
