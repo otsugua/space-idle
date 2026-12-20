@@ -1,6 +1,7 @@
-// Sound: the on-board radio and synthesised effects (Web Audio). Starts only after a tap.
+// Sound: the on-board radio (two stations) and synthesised effects (Web Audio). Starts only after a tap.
 //  01 Drift: ambient, fourteen pieces composed live by the code; the first darkens as you leave the Sun behind,
 //  the others are seeded so they play the same notes every time
+//  02 Deep Orbit: ambient deep techno, six pieces, also composed by the code (the same notes every time)
 let ac = null, master = null, musicBus = null, sfxBus = null, verbIn = null, echoIn = null, noiseBuf = null;
 let musicOn = false, sfxOn = false, timer = 0, vol = 0.8;
 
@@ -333,12 +334,113 @@ function ambPlayer(k, pos) {
   };
 }
 
+// ===================================================================== 02 · Deep Orbit (ambient deep techno)
+// A steady four-on-the-floor pulse with dub chords: short minor chords sent into a long echo, under a filter
+// that opens and closes like a tide over half a minute. Original pieces: the genre, not anyone's song.
+const DEEP = [
+  { name: 'Night Pass', by: 'Sixteen sunrises a day', bpm: 122, key: 48, ch: [0, 3, 7, 10, 14], prog: [0, 0, -2, 0, 3, 0, -2, -4], stab: [3, 10], cut: [380, 1500], hat: 0.14, perc: [6, 14], seed: 7,
+    fact: 'The International Space Station circles Earth about every 92 minutes, so its crew sees some 16 sunrises and 16 sunsets every day.' },
+  { name: 'Van Allen', by: 'Two belts of trapped particles', bpm: 120, key: 50, ch: [0, 3, 7, 10], prog: [0, 0, 0, -5, 0, 0, -2, -2], stab: [2, 7, 13], cut: [320, 1200], hat: 0.1, perc: [11], seed: 19,
+    fact: 'Earth is wrapped in two belts of trapped radiation. Explorer 1, the first American satellite, found them in 1958; they are named after James Van Allen.' },
+  { name: 'Bow Shock', by: 'Where the solar wind slows', bpm: 124, key: 45, ch: [0, 3, 7, 10, 14], prog: [0, 0, 5, 3, 0, 0, -2, 0], stab: [3, 6, 11], cut: [420, 1800], hat: 0.16, perc: [4, 12], seed: 31,
+    fact: 'About 90,000 km out on the Sun\'s side, the solar wind runs into Earth\'s magnetic field and slows suddenly, like water piling up ahead of a ship\'s bow.' },
+  { name: 'Geostationary', by: 'Hanging still above the equator', bpm: 118, key: 53, ch: [0, 5, 7, 10, 14], prog: [0, 0, 0, 0, -2, -2, 3, 3], stab: [4, 10, 14], cut: [300, 1100], hat: 0.09, perc: [], seed: 43,
+    fact: 'At 35,786 km above the equator a satellite goes round once a day, exactly as fast as Earth turns, so from the ground it seems to hang still.' },
+  { name: 'Kessler', by: 'One collision makes the next', bpm: 123, key: 47, ch: [0, 3, 7, 10], prog: [0, 0, -2, -2, 0, 0, 3, 1], stab: [3, 9, 12], cut: [400, 1650], hat: 0.15, perc: [6, 10, 14], seed: 59,
+    fact: 'In 1978 Donald Kessler warned that in a crowded orbit one collision makes debris that causes more collisions: a cascade that could go on for decades.' },
+  { name: 'Station Keeping', by: 'A small burn every few weeks', bpm: 121, key: 52, ch: [0, 3, 7, 10, 14], prog: [0, 0, 0, 0, 5, 5, 3, -2], stab: [3, 10], cut: [350, 1400], hat: 0.12, perc: [14], seed: 67,
+    fact: 'About 400 km up, the ISS still brushes the faintest wisps of air. They slowly drag it down, so its engines push it back up every few weeks to months.' }
+];
+// sections, in bars: which parts play (pad, chords, hats, shaker, kick, bass, percussion)
+const DFORM = [
+  [16, { pad: 1, chord: 0.5, hat: 0.5, shk: 0 }], [32, { pad: 1, chord: 1, hat: 1, shk: 1, kick: 1, bass: 1 }],
+  [16, { pad: 1, chord: 1, hat: 1, shk: 1, kick: 1, bass: 1, perc: 1 }], [16, { pad: 1, chord: 1.1, hat: 0.4, shk: 0.5 }],
+  [48, { pad: 1, chord: 1, hat: 1, shk: 1, kick: 1, bass: 1, perc: 1 }], [16, { pad: 1, chord: 0.7, hat: 0.7, shk: 0.6, kick: 0.6 }]
+];
+const DBARS = DFORM.reduce((a, f) => a + f[0], 0);
+const dSection = bar => { let b = bar; for (const f of DFORM) { if (b < f[0]) return f[1]; b -= f[0]; } return null; };
+// the kick: a soft, deep thump; the pad, chords and bass dip under it (the gentle "pumping" of the genre)
+function deepKick(bus, t, duck, v) {
+  const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine';
+  o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(46, t + 0.11);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.62 * v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
+  o.connect(g); g.connect(bus); o.start(t); o.stop(t + 0.5);
+  duck.gain.setValueAtTime(0.45, t); duck.gain.setTargetAtTime(1, t + 0.04, 0.11);
+}
+function deepNoise(bus, t, type, f, q, v, dec, verb, echo, p) {
+  const s = ac.createBufferSource(); s.buffer = noiseBuf;
+  const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+  const g = ac.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + dec);
+  s.connect(fl); fl.connect(g); route(g, bus, p || 0, verb, echo); s.start(t, rnd() * 1.5); s.stop(t + dec + 0.02);
+}
+// a dub chord: a short stab of detuned saws through a resonant low-pass, mostly heard in its echoes
+function dubChord(bus, ns, t, len, cut, v, p) {
+  const g = ac.createGain(), lp = ac.createBiquadFilter(), hp = ac.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 2.2; lp.frequency.setValueAtTime(cut * 1.6, t); lp.frequency.exponentialRampToValueAtTime(Math.max(120, cut * 0.7), t + len);
+  hp.type = 'highpass'; hp.frequency.value = 170;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.006); g.gain.setTargetAtTime(0.0001, t + len * 0.5, len * 0.35);
+  for (const m of ns) for (const d of [-8, 7]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d; o.connect(lp); o.start(t); o.stop(t + len + 0.6); }
+  lp.connect(hp); hp.connect(g); route(g, bus, p, 0.7, 1.1);
+}
+function deepBass(bus, m, t, len, v) {
+  const o = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+  o.type = 'sine'; o.frequency.value = mtof(m); o2.type = 'triangle'; o2.frequency.value = mtof(m + 12);
+  const g2 = ac.createGain(); g2.gain.value = 0.18; o2.connect(g2); g2.connect(lp); o.connect(lp);
+  lp.type = 'lowpass'; lp.frequency.value = 180;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.02); g.gain.setValueAtTime(v, t + len - 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.08);
+  lp.connect(g); g.connect(bus); o.start(t); o2.start(t); o.stop(t + len + 0.1); o2.stop(t + len + 0.1);
+}
+function deepPlayer(k, pos) {
+  const tr = DEEP[k], spb = 60 / tr.bpm, st = spb / 4, steps = DBARS * 16, r = seeded(tr.seed);
+  echo.delayTime.setTargetAtTime(spb * 0.75, ac.currentTime, 0.1);   // the echo falls on the dotted eighth
+  // a few stabs move by one step now and then, and a few ghost stabs, so the groove breathes
+  const ghost = Array.from({ length: 64 }, () => r() < 0.22 ? Math.floor(r() * 16) : -1);
+  const shift = Array.from({ length: 64 }, () => r() < 0.18 ? (r() < 0.5 ? -1 : 1) : 0);
+  let step = Math.max(0, Math.floor(pos / st)), t0 = ac.currentTime + 0.15 - step * st, duck = null, mix = null;
+  return {
+    dur: steps * st, t0,
+    schedule(bus, now) {
+      if (!duck) {
+        const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 3; comp.attack.value = 0.008; comp.release.value = 0.25;
+        comp.connect(bus); mix = ac.createGain(); mix.connect(comp); duck = ac.createGain(); duck.connect(mix);
+      }
+      while (step < steps && t0 + step * st < now + 0.8) {
+        const t = t0 + step * st, bar = Math.floor(step / 16), s = step % 16, sec = dSection(bar);
+        const fade = Math.min(1, (bar + s / 16 + 1) / 6, (DBARS - bar - s / 16) / 6);
+        const root = tr.key + tr.prog[Math.floor(bar / 8) % tr.prog.length];
+        const ns = tr.ch.map(x => root + 12 + x);
+        // the filter tide: one slow swell every 32 bars
+        const tide = 0.5 - 0.5 * Math.cos((bar * 16 + s) / (32 * 16) * Math.PI * 2);
+        const cut = tr.cut[0] + (tr.cut[1] - tr.cut[0]) * tide;
+        if (sec) {
+          if (s === 0 && bar % 8 === 0 && sec.pad) ns.slice(0, 4).forEach((m, i) => padVoice(duck, m, t, spb * 4 * 8 - 1, 0.012 * fade, 700 + cut * 0.3, (i / 3 - 0.5) * 0.8));
+          if (s === 0 && bar % 8 === 4 && sec.pad && r() < 0.6) wind(duck, t, spb * 4 * 6, 0.03 * fade);
+          if (sec.chord) {
+            const pat = tr.stab, b8 = bar % 64;
+            for (const x of pat) if (((x + shift[b8] + 16) % 16) === s) dubChord(duck, ns, t, st * 1.6, cut, 0.034 * sec.chord * fade, (x % 2 ? 0.3 : -0.3));
+            if (ghost[b8] === s && !pat.includes(s)) dubChord(duck, ns, t, st, cut * 0.8, 0.016 * sec.chord * fade, 0.5);
+          }
+          if (sec.kick && s % 4 === 0) deepKick(mix, t, duck, sec.kick * Math.min(1, fade * 1.2));
+          if (sec.bass && s === 2) deepBass(duck, root - 12, t, st * 9, 0.2 * fade);
+          if (sec.hat && s % 4 === 2) deepNoise(mix, t, 'highpass', 7800, 0.6, 0.075 * sec.hat * fade, tr.hat, 0.15, 0, 0.2);
+          if (sec.shk && s % 2 === 1) deepNoise(mix, t, 'highpass', 9500, 0.5, (s % 4 === 3 ? 0.022 : 0.014) * sec.shk * fade, 0.035, 0, 0, -0.25);
+          if (sec.perc && tr.perc.includes(s)) deepNoise(mix, t, 'bandpass', 2600, 6, 0.1 * fade, 0.06, 0.5, 0.6, s % 8 < 4 ? -0.45 : 0.45);
+          // a soft clap on two and four, only in the full sections
+          if (sec.perc && (s === 4 || s === 12)) deepNoise(mix, t, 'bandpass', 1500, 0.9, 0.06 * fade, 0.16, 1.1, 0);
+        }
+        step++;
+      }
+    }
+  };
+}
+
 // ===================================================================== the radio
 export const STATIONS = [
   { name: 'Drift', gen: 'Ambient · composed live by the ship', about: 'Slow pads and starlight, in ' + AMB.length + ' pieces. The first, Drift, follows your distance from the Sun: warm near Earth, darker past the belt, almost silent beyond Neptune.', tracks: AMB.map(a => ({ t: a.name, by: a.by, dur: a.dur, fact: a.fact })) },
+  { name: 'Deep Orbit', gen: 'Ambient deep techno · composed by the ship', about: 'A steady pulse for long burns: a deep kick, dub chords echoing into the dark and a filter that rises and falls like a tide. Six pieces composed for the ship.', tracks: DEEP.map(d => ({ t: d.name, by: d.by, dur: DBARS * 16 * 15 / d.bpm, fact: d.fact })) },
 ];
-const TRIM = [1]; // each station's loudness, so they all sound about as loud
-const radio = { st: 0, tr: [0], player: null, bus: null, pos: 0, listeners: [] };
+const TRIM = [1, 0.7]; // each station's loudness, so they all sound about as loud
+const radio = { st: 0, tr: [0, 0], player: null, bus: null, pos: 0, listeners: [] };
 function stopPlayer() {
   if (!radio.player) return;
   const b = radio.bus, t = ac.currentTime;
@@ -352,7 +454,7 @@ function startPlayer(pos) {
   const k = radio.tr[radio.st];
   // each ambient piece has its own small trim, so none is much quieter than the rest
   radio.bus.gain.setTargetAtTime(TRIM[radio.st] * (radio.st === 0 ? AMB[k].g || 1 : 1), ac.currentTime + 0.1, 0.2);
-  radio.player = k === 0 ? driftPlayer(pos || 0) : ambPlayer(k, pos || 0);
+  radio.player = radio.st === 1 ? deepPlayer(k, pos || 0) : k === 0 ? driftPlayer(pos || 0) : ambPlayer(k, pos || 0);
   emit();
 }
 function emit() { for (const f of radio.listeners) f(); }
@@ -373,7 +475,7 @@ export function radioInfo() {
 }
 export function onRadio(f) { radio.listeners.push(f); }
 export function radioState() { return { st: radio.st, tr: radio.tr.slice(), vol }; }
-// older saves had other stations (classical, synthwave): they come back to Drift
+// older saves had other stations (a third, classical one comes back to Drift; the second is now Deep Orbit)
 export function radioLoad(o) {
   if (!o) return;
   if (o.st != null) radio.st = o.st < STATIONS.length ? o.st : 0;

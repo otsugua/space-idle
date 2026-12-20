@@ -48,7 +48,7 @@ const fresh = () => ({
   age: 32, ship: 'KESTREL', model: null, named: false, mission: 1,
   msg: { got: [], sent: {} },
   visited: ['terra'], days: 0, born: Date.now(), t: Date.now(),
-  sound: true, music: true, vibe: true, radio: { st: 0, tr: [0], vol: 0.8 }, hints: {}, caught: 0, seen: {}, tc: {}, th: {}, spec: {}, skyOff: 0.6, started: false,
+  sound: true, music: true, vibe: true, radio: { st: 0, tr: [0, 0], vol: 0.8 }, hints: {}, caught: 0, seen: {}, tc: {}, th: {}, spec: {}, skyOff: 0.6, started: false,
   fit: { xp: 0, today: 0, day: 0, t: 0, mode: 'run' }, jetsAt: 0,
   defl: 0, hits: 0,
   // Volume II: ex = days that passed on Earth beyond the ship's own (time dilation); ly = light-years travelled
@@ -3386,7 +3386,7 @@ function dialSVG() {
 }
 $('dial').innerHTML = dialSVG();
 $('dial').hidden = STATIONS.length < 2; $('dial').setAttribute('aria-valuemax', STATIONS.length);
-$('rNote').textContent = STATIONS.length < 2 ? 'Pieces stored in the ship\'s computer, so they play anywhere in space.' : STATIONS.length + ' stations stored in the ship\'s computer, so they play anywhere in space. Drag the needle to tune.';
+$('rNote').textContent = STATIONS.length < 2 ? 'Pieces stored in the ship\'s computer, so they play anywhere in space.' : (['', 'One', 'Two', 'Three', 'Four'][STATIONS.length] || STATIONS.length) + ' stations stored in the ship\'s computer, so they play anywhere in space. Drag the needle to tune.';
 function setNeedle(x) { $('needle').style.transform = `translateX(${x}px)`; }
 // tune by choice: turning to a station or a track means you want to hear it
 function listen(st, k) {
