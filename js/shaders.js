@@ -1006,11 +1006,11 @@ uniform float uArt; uniform sampler2D uBloom; uniform float uBloomK; uniform flo
 float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 // the sky; in a long exposure it is smeared along the way the stars move across the frame
 vec3 skyS(vec2 uv){
-  if(uStr.z<=0.0001&&abs(uStr.w)<0.0001) return texture2D(uScene,uv).rgb;
+  if(abs(uStr.z)<=0.0001&&abs(uStr.w)<0.0001) return texture2D(uScene,uv).rgb;
   vec2 p=uv*uRes; vec3 acc=vec3(0.); float j=h21(p);
   for(int i=0;i<16;i++){ float t=(float(i)+j)/16.;
     vec2 d=p-uPivot; float a=-uStr.w*t; float c=cos(a),s=sin(a); vec2 q=uPivot+vec2(c*d.x-s*d.y,s*d.x+c*d.y);
-    q=uStr.xy+(q-uStr.xy)*(1.-uStr.z*t);
+    vec2 e=uStr.xy-q; float el=length(e); if(el>1.) q+=e/el*min(el,uRes.y*0.9)*uStr.z*t;
     acc+=texture2D(uScene,q/uRes).rgb*(1.-t*0.45); }
   return acc/16.*0.95;
 }
@@ -1514,13 +1514,17 @@ export const TRAIL_VS = `
 attribute vec4 aPos; attribute float aSize; attribute float aMag; attribute vec3 aCol; attribute vec2 aK;
 uniform vec2 uRes; uniform vec2 uC; uniform float uF; uniform float uLon; uniform mat3 uCam; uniform float uGain; uniform float uDpr;
 uniform vec3 uVel; uniform float uBeta; uniform vec3 uObs;
-uniform vec2 uApex; uniform float uZoom; uniform vec2 uPivot; uniform float uSpin; uniform float uSeg; uniform float uWid;
+uniform float uZoom; uniform vec2 uPivot; uniform float uSpin; uniform float uSeg; uniform float uWid;
 varying vec3 vCol; varying vec2 vQ;
-vec2 trailAt(vec2 h,float t){
-  vec2 d=h-uPivot; float a=-uSpin*t; float c=cos(a),s=sin(a);
-  vec2 p=uPivot+vec2(c*d.x-s*d.y,s*d.x+c*d.y);
-  return uApex+(p-uApex)*(1.-uZoom*t);
+// the light tunnel: a star's light swept back along the sky towards the way the ship is going (uVel),
+// a share of the angle between them. Worked out on the sky, so it follows the course whichever way the camera looks
+vec3 sweep(vec3 w,float t){
+  float c=clamp(dot(w,uVel),-1.,1.); vec3 n=uVel-w*c; float nl=length(n);
+  if(nl<1e-4) return w;
+  float th=acos(c)*uZoom*t;
+  return w*cos(th)+n/nl*sin(th);
 }
+vec2 spun(vec2 h,float t){ vec2 d=h-uPivot; float a=-uSpin*t; float c=cos(a),s=sin(a); return uPivot+vec2(c*d.x-s*d.y,s*d.x+c*d.y); }
 void main(){
   gl_Position=vec4(2.,2.,2.,1.); vCol=vec3(0.); vQ=vec2(0.);
   vec3 s0=aPos.xyz; float size=aSize; vec3 col=aCol;
@@ -1543,13 +1547,12 @@ void main(){
     if(pl>1e-5) w=uVel*co+pp/pl*sqrt(max(0.,1.-co*co));
     D=(1.+uBeta*c)/sqrt(1.-uBeta*uBeta);
   }
-  vec3 p=uCam*w;
-  if(p.z>-0.02) return;
   float k=clamp(log2(D),-2.,2.);
   vec3 tint=k>0.?mix(vec3(1.),vec3(0.66,0.82,1.3),k*0.5):mix(vec3(1.),vec3(1.35,0.72,0.42),-k*0.5);
-  vec2 h=uC+p.xy*uF/(-p.z);
   float t0=aK.x/uSeg, t1=(aK.x+1.)/uSeg;
-  vec2 a=trailAt(h,t0), b=trailAt(h,t1);
+  vec3 pa=uCam*sweep(w,t0), pb=uCam*sweep(w,t1);
+  if(pa.z>-0.02||pb.z>-0.02) return;
+  vec2 a=spun(uC+pa.xy*uF/(-pa.z),t0), b=spun(uC+pb.xy*uF/(-pb.z),t1);
   vec2 dir=b-a; float L=length(dir); dir=L>1e-3?dir/L:vec2(1.,0.); vec2 nrm=vec2(-dir.y,dir.x);
   float wd=(0.7+size*0.05)*uWid*uDpr*2.;
   float cn=aK.y; // corners 0..5 of two triangles
@@ -1557,12 +1560,53 @@ void main(){
   float side=(cn==0.||cn==1.||cn==4.)?-1.:1.;
   vec2 P=mix(a,b,along)+nrm*side*wd+dir*(along*2.-1.)*wd*0.5;
   vQ=vec2(side, mix(t0,t1,along));
-  float total=length(trailAt(h,1.)-h)+1.;
+  float total=L*uSeg+1.;
   float spread=clamp(size*1.6*uDpr/total,0.,1.);
-  float far=smoothstep(0.,uRes.y*0.45,length(h-uApex));
-  vCol=col*uGain*tint*clamp(D*D,0.,3.)*mix(0.22,0.8,spread)*mix(0.12,1.,far);
+  float far=mix(0.35,1.,smoothstep(0.,0.3,acos(clamp(dot(w,uVel),-1.,1.))));
+  vCol=col*uGain*tint*clamp(D*D,0.,3.)*mix(0.22,0.8,spread)*far;
   gl_Position=vec4(P/uRes*2.-1.,0.,1.);
 }`;
+// The rest of the light tunnel: a field of specks in a long tube round the ship's course, streaming past it from
+// ahead to behind, so the tunnel fills the whole sky whichever way the camera looks (Settings can turn it off).
+// aP: x, y across the tube (its radius 0..1), place along it 0..1, a random number; aK: corner 0..5 of the streak
+export const WARP_VS = `
+attribute vec4 aP; attribute float aK;
+uniform vec2 uRes; uniform vec2 uC; uniform float uF; uniform mat3 uCam; uniform vec3 uVel;
+uniform float uK; uniform float uT; uniform float uGain; uniform float uDpr;
+varying vec3 vCol; varying float vX;
+void main(){
+  gl_Position=vec4(2.,2.,2.,1.); vCol=vec3(0.); vX=0.;
+  vec3 ax=uVel, u=normalize(abs(ax.y)<0.9?cross(ax,vec3(0.,1.,0.)):cross(ax,vec3(1.,0.,0.))), v=cross(ax,u);
+  float Lz=9., r=mix(0.55,3.2,aP.x*aP.x), an=aP.y*6.2831853;
+  float sp=mix(5.,26.,uK)*mix(0.8,1.25,aP.w);                      // how fast the specks go by
+  float z=Lz-mod(aP.z*2.*Lz+sp*uT,2.*Lz);                            // from ahead (+) to behind (-)
+  float tl=sp*mix(0.03,0.065,uK);                                    // the streak: where it was a moment ago
+  vec3 side=(u*cos(an)+v*sin(an))*r;
+  vec3 pa=uCam*(side+ax*z), pb=uCam*(side+ax*(z+tl));
+  float nz=-0.05;
+  if(pa.z>nz&&pb.z>nz) return;
+  if(pa.z>nz) pa=mix(pb,pa,(pb.z-nz)/(pb.z-pa.z));                   // cut the streak where it passes the camera
+  if(pb.z>nz) pb=mix(pa,pb,(pa.z-nz)/(pa.z-pb.z));
+  vec2 a=uC+pa.xy*uF/(-pa.z), b=uC+pb.xy*uF/(-pb.z);
+  vec2 dir=b-a; float L=length(dir); dir=L>1e-3?dir/L:vec2(1.,0.); vec2 nrm=vec2(-dir.y,dir.x);
+  L=min(L,uRes.y*0.8); b=a+dir*L;
+  float wd=mix(0.55,1.25,1.-aP.x)*uDpr;
+  float along=(aK==1.||aK==2.||aK==4.)?1.:0.;
+  float sd=(aK==0.||aK==1.||aK==4.)?-1.:1.;
+  vec2 P=mix(a,b,along)+nrm*sd*wd+dir*(along*2.-1.)*wd*0.5;
+  vX=sd;
+  // blue-white ahead, reddened behind (the light of things ahead is squeezed, behind stretched); fading in
+  // and out at the ends of the tube, and dimmer for the specks further out
+  float c=dot(normalize(side+ax*z),ax);
+  vec3 col=c>0.?mix(vec3(0.85,0.9,1.),vec3(0.62,0.78,1.25),c):mix(vec3(0.85,0.9,1.),vec3(1.2,0.66,0.42),-c);
+  float fade=smoothstep(Lz,Lz*0.55,abs(z))*mix(1.,0.45,aP.x)*mix(0.55,1.,aP.w);
+  float thin=clamp(10.*uDpr/(L+10.*uDpr),0.3,1.);                     // a long streak spreads its light out
+  vCol=col*uGain*mix(0.45,1.,uK)*fade*thin*2.2;
+  gl_Position=vec4(P/uRes*2.-1.,0.,1.);
+}`;
+export const WARP_FS = `
+varying vec3 vCol; varying float vX;
+void main(){ gl_FragColor=vec4(vCol*exp(-vX*vX*3.),0.); }`;
 export const TRAIL_FS = `
 varying vec3 vCol; varying vec2 vQ;
 void main(){

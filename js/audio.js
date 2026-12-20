@@ -550,3 +550,168 @@ export const sfx = {
   streak: n => { const f = 523 * Math.pow(2, Math.min(n, 14) / 12); blip(f, 0.22, 'sine', 0.045); setTimeout(() => blip(f * 1.5, 0.3, 'sine', 0.03), 70); },
   thud: () => { noise(0.35, 0.14, 160); blip(70, 0.4, 'sine', 0.09, 0.5); }
 };
+
+// ===================================================================== What a place sounds like
+// Space carries no sound. What you hear is the ship: its engine through the hull, and its radio receiver, which turns
+// the radio waves and plasma waves of a place into sound, as NASA does with its spacecraft's recordings
+// ("sonification"). One scene plays at a time, under the radio, and fades into the next. The effects switch turns
+// them off.
+//  tunnel  · a star trip: the drive's rumble through the hull and the rush of the light tunnel, both growing with speed
+//  sun     · the Sun rings like a bell: sound waves inside it, every 5 minutes or so, heard sped up (SOHO, helioseismology),
+//            with the crackle of its radio noise and the falling whistles of type III radio bursts from its flares
+//  hole    · Sagittarius A* and Gaia BH1: a deep B flat, after the sound waves Chandra found in the gas round the black
+//            hole of the Perseus cluster, 57 octaves below middle C, raised to be heard; at Sgr A* the hot gas of its
+//            disc swirls round and slides down into it
+//  helio   · the heliopause: the rising tones of the plasma Voyager 1 heard ringing beyond it (2012-2013, 2-3 kHz)
+//  earth   · "chorus", the chirps of the radiation belts, like birds at dawn (the Van Allen Probes)
+//  jupiter · Jupiter's radio storms, the sound of surf on a beach, with sharp pops (decametric L and S bursts)
+//  saturn  · Saturn's kilometric radio, whistles that swoop up and down (Cassini)
+const scene = { id: null, cur: null, k: -1 };
+function loopNoise(list) { const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true; s.start(ac.currentTime, rnd() * 1.9); list.push(s); return s; }
+function osc(list, type, f) { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.start(); list.push(o); return o; }
+function filt(type, f, q) { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q != null) b.Q.value = q; return b; }
+function gainN(v) { const g = ac.createGain(); g.gain.value = v; return g; }
+// a slow wobble of a parameter: f Hz, by depth either side
+function wobble(list, param, f, depth) { const o = osc(list, 'sine', f), g = gainN(depth); o.connect(g); g.connect(param); return o; }
+// a tone that glides from f0 to f1 and swells in and out, sent to the scene
+function glide(out, f0, f1, dur, v, type, p) {
+  const t = ac.currentTime, o = ac.createOscillator(); o.type = type || 'sine';
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + dur * 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const pn = p ? pan(p) : null; o.connect(g); if (pn) { g.connect(pn); pn.connect(out); } else g.connect(out);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+// a puff of filtered noise whose pitch slides from f0 to f1 (something rushing by drops in pitch as it passes)
+function puff(out, f0, f1, dur, v, q, p, at) {
+  const t = ac.currentTime, s = ac.createBufferSource(); s.buffer = noiseBuf;
+  const b = filt('bandpass', f0, q || 1.4); b.frequency.setValueAtTime(f0, t); b.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + dur * (at || 0.45)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const pn = p ? pan(p) : null; s.connect(b); b.connect(g); if (pn) { g.connect(pn); pn.connect(out); } else g.connect(out);
+  s.start(t, rnd() * 1.5); s.stop(t + dur + 0.05);
+}
+// crackle: a noise whose loudness jumps at random, a little ahead each frame
+function crackler(list, out, hp, v, dens) {
+  const src = loopNoise(list), f = filt('highpass', hp, 0.7), g = gainN(0); src.connect(f); f.connect(g); g.connect(out);
+  let until = 0;
+  return now => {
+    if (now < until - 0.25) return;
+    const t0 = Math.max(now, until);
+    for (let i = 0; i < 12; i++) { const r = rnd(); g.gain.setValueAtTime(r < dens ? v * Math.pow(rnd(), 2) : 0, t0 + i * 0.04); }
+    until = t0 + 0.48;
+  };
+}
+const every = (a, b) => { let next = 0; return (now, k = 1) => { if (!next) next = now + a * 0.5 + rnd() * a; if (now < next) return false; next = now + (a + rnd() * (b - a)) / Math.max(0.25, k); return true; }; };
+
+const SCENES = {
+  tunnel(out, list) {
+    const rum = loopNoise(list), rlp = filt('lowpass', 85, 0.9), rg = gainN(0); rum.connect(rlp); rlp.connect(rg); rg.connect(out);
+    const rush = loopNoise(list), rbp = filt('bandpass', 600, 0.55), sg = gainN(0); rush.connect(rbp); rbp.connect(sg); sg.connect(out);
+    wobble(list, rbp.frequency, 0.07, 160);
+    const h1 = osc(list, 'sawtooth', 41.2), h2 = osc(list, 'sawtooth', 41.55), hlp = filt('lowpass', 190, 0.8), hg = gainN(0);
+    h1.connect(hlp); h2.connect(hlp); hlp.connect(hg); hg.connect(out);
+    const wh = osc(list, 'sine', 1400), wg = gainN(0); wh.connect(wg); wg.connect(out);
+    const by = every(2.2, 4.5);
+    let k = 0;
+    return {
+      set(v) {
+        k = v; const t = ac.currentTime, T = 0.6;
+        rg.gain.setTargetAtTime(0.07 + 0.11 * k, t, T); sg.gain.setTargetAtTime(0.018 + 0.06 * k, t, T);
+        rbp.frequency.setTargetAtTime(380 + 2100 * k, t, T);
+        hg.gain.setTargetAtTime(0.028 + 0.02 * k, t, T); h1.frequency.setTargetAtTime(38 + 16 * k, t, T); h2.frequency.setTargetAtTime(38.35 + 16 * k, t, T);
+        wg.gain.setTargetAtTime(0.0045 * k, t, T); wh.frequency.setTargetAtTime(900 + 2600 * k, t, T);
+      },
+      // specks of the tunnel rushing by, more of them the faster you go
+      step(now) { if (by(now, 0.4 + k)) { const f = 1400 + 2200 * k * rnd(); puff(out, f, f * 0.45, 0.7 + rnd() * 0.6, 0.012 + 0.03 * k, 1.6, (rnd() - 0.5) * 1.6); } }
+    };
+  },
+  sun(out, list) {
+    // five of its ringing modes, beating slowly against each other
+    for (const [f, v, w] of [[110, 0.02, 1 / 7], [123.4, 0.016, 1 / 11], [138.7, 0.013, 1 / 13], [164.6, 0.01, 1 / 17], [220.6, 0.006, 1 / 19]]) {
+      const o = osc(list, 'sine', f), g = gainN(v * 0.6); o.connect(g); g.connect(out); wobble(list, g.gain, w, v * 0.55);
+    }
+    const roar = loopNoise(list), lp = filt('lowpass', 260, 0.7), rg = gainN(0.03); roar.connect(lp); lp.connect(rg); rg.connect(out);
+    wobble(list, lp.frequency, 0.05, 90);
+    const crk = crackler(list, out, 2600, 0.05, 0.22), burst = every(5, 12);
+    return {
+      set() {},
+      step(now) {
+        crk(now);
+        // a type III burst: electrons from a flare racing out through thinner and thinner gas, so the radio falls in pitch
+        if (burst(now)) { const f = 2600 + rnd() * 1400; glide(out, f, 180 + rnd() * 120, 1.4 + rnd() * 0.8, 0.016, 'sine', (rnd() - 0.5) * 1.2); puff(out, f * 0.6, 200, 1.6, 0.012, 2.5); }
+      }
+    };
+  },
+  hole(out, list, disc) {
+    // B flat, with its octave and fifth, swelling slowly like a long breath
+    const base = gainN(0.6); base.connect(out); wobble(list, base.gain, 0.045, 0.35);
+    for (const [f, v] of [[58.27, 0.06], [116.54, 0.03], [87.31, 0.012], [29.14, 0.05], [233.08, 0.008]]) { const o = osc(list, 'sine', f), g = gainN(v); o.connect(g); g.connect(base); }
+    const pr = loopNoise(list), plp = filt('lowpass', 140, 1.2), pg = gainN(0.035); pr.connect(plp); plp.connect(pg); pg.connect(out);
+    wobble(list, plp.frequency, 0.03, 90);
+    let swirl = null;
+    if (disc) {
+      // the gas going round: a band of noise whose pitch rises as it comes towards you and falls as it goes, left to right
+      const s = loopNoise(list), bp = filt('bandpass', 560, 3.5), g = gainN(0.024); s.connect(bp); bp.connect(g);
+      const pn = pan(0); if (pn) { g.connect(pn); pn.connect(out); wobble(list, pn.pan, 0.22, 0.8); } else g.connect(out);
+      wobble(list, bp.frequency, 0.22, 260); swirl = true;
+    }
+    const fall = every(disc ? 6 : 14, disc ? 13 : 26);
+    return {
+      set() {},
+      // gas sliding in: its light, and here its sound, reddening (falling) as it goes
+      step(now) { if (fall(now)) glide(out, disc ? 520 + rnd() * 300 : 300, 45, disc ? 4 : 6, disc ? 0.022 : 0.012, 'sine', (rnd() - 0.5) * (swirl ? 1.4 : 0.4)); }
+    };
+  },
+  helio(out, list) {
+    const s = loopNoise(list), hp = filt('highpass', 1600, 0.7), g = gainN(0.006); s.connect(hp); hp.connect(g); g.connect(out);
+    const tone = every(7, 15);
+    return { set() {}, step(now) { if (tone(now)) { const f = 1850 + rnd() * 300; glide(out, f, f * (1.45 + rnd() * 0.25), 4.5 + rnd() * 2, 0.012, 'sine', (rnd() - 0.5) * 0.8); } } };
+  },
+  earth(out, list) {
+    const s = loopNoise(list), bp = filt('bandpass', 2400, 0.6), g = gainN(0.0035); s.connect(bp); bp.connect(g); g.connect(out);
+    const flock = every(6, 14);
+    return {
+      set() {},
+      step(now) {
+        if (!flock(now)) return;
+        const n = 2 + Math.floor(rnd() * 5), p = (rnd() - 0.5) * 1.2;
+        for (let i = 0; i < n; i++) setTimeout(() => { if (scene.id !== 'earth' || !ac) return; const f = 700 + rnd() * 700; glide(out, f, f * (2.2 + rnd()), 0.22 + rnd() * 0.3, 0.008, 'sine', p + (rnd() - 0.5) * 0.4); }, i * (120 + rnd() * 260));
+      }
+    };
+  },
+  jupiter(out, list) {
+    // surf: noise rising and falling like waves on a beach
+    const s = loopNoise(list), bp = filt('bandpass', 1300, 0.8), g = gainN(0.012); s.connect(bp); bp.connect(g); g.connect(out);
+    wobble(list, g.gain, 0.11, 0.009); wobble(list, bp.frequency, 0.08, 400);
+    const crk = crackler(list, out, 3200, 0.04, 0.08), wave = every(4, 9);
+    return { set() {}, step(now) { crk(now); if (wave(now)) puff(out, 900 + rnd() * 600, 1800 + rnd() * 800, 2.2 + rnd() * 1.5, 0.02, 0.9, (rnd() - 0.5) * 1.4, 0.6); } };
+  },
+  saturn(out, list) {
+    const s = loopNoise(list), bp = filt('bandpass', 700, 0.7), g = gainN(0.004); s.connect(bp); bp.connect(g); g.connect(out);
+    const sw = every(4, 10);
+    return { set() {}, step(now) { if (sw(now)) { const f = 350 + rnd() * 500, up = rnd() < 0.5; glide(out, f, up ? f * 2.1 : f * 0.5, 1.6 + rnd() * 1.4, 0.011, 'sine', (rnd() - 0.5) * 1.2); } } };
+  }
+};
+// each scene's loudness, so all sit about 10-15 dB under the radio (measured)
+const SC_TRIM = { tunnel: 0.75, sun: 1, hole: 0.7, helio: 2.4, earth: 3, jupiter: 1.8, saturn: 2.8 };
+function buildScene(id) {
+  const [name, arg] = id.split(':'), out = ac.createGain(), list = [];
+  out.gain.value = 0; out.connect(sfxBus); out.gain.setTargetAtTime(SC_TRIM[name] || 1, ac.currentTime, 0.9);
+  const s = SCENES[name](out, list, arg === 'disc');
+  return Object.assign(s, { out, list });
+}
+function dropScene(s) {
+  const t = ac.currentTime; s.out.gain.cancelScheduledValues(t); s.out.gain.setTargetAtTime(0, t, 0.6);
+  setTimeout(() => { for (const n of s.list) { try { n.stop(); } catch (e) { /* already stopped */ } } s.out.disconnect(); }, 4000);
+}
+// called every frame with the place's scene ('tunnel', 'sun', 'hole' or 'hole:disc', ...) or null, and for the tunnel
+// how fast the ship goes (0..1)
+export function setScene(id, k = 1) {
+  if (!ac) return;
+  if (!sfxOn || ac.state !== 'running') id = null;
+  if (id && !SCENES[id.split(':')[0]]) id = null;
+  if (id !== scene.id) { if (scene.cur) dropScene(scene.cur); scene.cur = id ? buildScene(id) : null; scene.id = id; scene.k = -1; }
+  const s = scene.cur; if (!s) return;
+  if (Math.abs(k - scene.k) > 0.01) { s.set(k); scene.k = k; }
+  s.step(ac.currentTime);
+}
+export const sceneNow = () => scene.id;

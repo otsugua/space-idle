@@ -1,5 +1,5 @@
 // Renderizador WebGL: céu, estrelas, Sol e corpos com mapas procedimentais gerados na GPU.
-import { VS_QUAD, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS } from './shaders.js';
+import { VS_QUAD, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS, WARP_VS, WARP_FS } from './shaders.js';
 import { HOLE_FS, HOLE_MIX_FS } from './hole.js';
 import { EARTH_MASK } from './earthmask.js';
 import { brightStars, N_BRIGHT, EXTRA, skyOfGal } from './catalog.js';
@@ -82,7 +82,8 @@ export function createGL(canvas) {
   let real = 1; // planets: 0 the old print inks, 1 four-colour process, 2 photographic
   // looks: 0 the old print, 1 print with light, 2 long exposure on film, 3 telescope photo (the game default)
   let art = { mode: 0, spk: 0, spkS: 1, bloomK: 0, thr: 0.55, apex: [0, 0], zoom: 0, pivot: [0, 0], spin: 0, wid: 1, t: 0 };
-  let bloomA = null, bloomB = null, trails = null;
+  let bloomA = null, bloomB = null, trails = null, warp = null;
+  let lastCam = null; // the camera the stars were last drawn with: the light tunnel's course is found on it
 
   function compile(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -129,8 +130,11 @@ export function createGL(canvas) {
     progs.post = program(VS_QUAD, PRINT_FS);
     progs.bright = program(VS_QUAD, BRIGHT_FS); progs.blur = program(VS_QUAD, BLUR_FS);
     { const tp = gl.createProgram(); gl.attachShader(tp, compile(gl.VERTEX_SHADER, TRAIL_VS)); gl.attachShader(tp, compile(gl.FRAGMENT_SHADER, PREC + TRAIL_FS)); gl.linkProgram(tp);
-      progs.trail = { p: tp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uApex', 'uZoom', 'uPivot', 'uSpin', 'uSeg', 'uWid'].map(k => [k, gl.getUniformLocation(tp, k)])),
+      progs.trail = { p: tp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uZoom', 'uPivot', 'uSpin', 'uSeg', 'uWid'].map(k => [k, gl.getUniformLocation(tp, k)])),
         aPos: gl.getAttribLocation(tp, 'aPos'), aSize: gl.getAttribLocation(tp, 'aSize'), aMag: gl.getAttribLocation(tp, 'aMag'), aCol: gl.getAttribLocation(tp, 'aCol'), aK: gl.getAttribLocation(tp, 'aK') }; }
+    { const wp = gl.createProgram(); gl.attachShader(wp, compile(gl.VERTEX_SHADER, WARP_VS)); gl.attachShader(wp, compile(gl.FRAGMENT_SHADER, PREC + WARP_FS)); gl.linkProgram(wp);
+      progs.warp = { p: wp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uCam', 'uVel', 'uK', 'uT', 'uGain', 'uDpr'].map(k => [k, gl.getUniformLocation(wp, k)])),
+        aP: gl.getAttribLocation(wp, 'aP'), aK: gl.getAttribLocation(wp, 'aK') }; }
     scene = null; plan = null;
     const sp = gl.createProgram();
     gl.attachShader(sp, compile(gl.VERTEX_SHADER, STAR_VS)); gl.attachShader(sp, compile(gl.FRAGMENT_SHADER, PREC + STAR_FS));
@@ -200,6 +204,23 @@ export function createGL(canvas) {
     for (const i of pick) for (let sg = 0; sg < SEG; sg++) for (let cn = 0; cn < 6; cn++) { for (let k = 0; k < 9; k++) tv[o++] = data[i * 9 + k]; tv[o++] = sg; tv[o++] = cn; }
     trails = { buf: gl.createBuffer(), n: pick.length * SEG * 6, seg: SEG };
     gl.bindBuffer(gl.ARRAY_BUFFER, trails.buf); gl.bufferData(gl.ARRAY_BUFFER, tv, gl.STATIC_DRAW);
+    // the light tunnel's specks: across the tube, round it, along it and a random number; 6 corners each
+    const NW = 3600, wv = new Float32Array(NW * 6 * 5); o = 0;
+    for (let i = 0; i < NW; i++) {
+      const a = [Math.sqrt(rnd()), rnd(), rnd(), rnd()];
+      for (let cn = 0; cn < 6; cn++) { wv[o++] = a[0]; wv[o++] = a[1]; wv[o++] = a[2]; wv[o++] = a[3]; wv[o++] = cn; }
+    }
+    warp = { buf: gl.createBuffer(), n: NW };
+    gl.bindBuffer(gl.ARRAY_BUFFER, warp.buf); gl.bufferData(gl.ARRAY_BUFFER, wv, gl.STATIC_DRAW);
+  }
+  // where the ship's course meets the sky on the screen (CSS px), with 1 when it is ahead of the camera and -1 when
+  // it is behind (then the point is where the ship comes from, and the sky streams towards it)
+  function courseOnScreen() {
+    if (!lastCam) return null;
+    const c = lastCam, p = mv(c.M ? mul(c.C, c.M) : c.C, mot.v);
+    if (Math.abs(p[2]) < 1e-4) p[2] = -1e-4;
+    const k = c.f / -p[2], sg = p[2] < 0 ? 1 : -1;
+    return { x: c.x + p[0] * k, y: c.y - p[1] * k, s: sg };
   }
 
   function genProg(id, pass) {
@@ -331,7 +352,8 @@ export function createGL(canvas) {
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, plan.tex); gl.uniform1i(pr.u.uPlan, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, bloomA ? bloomA.tex : scene.tex); gl.uniform1i(pr.u.uBloom, 2);
     gl.uniform1f(pr.u.uArt, art.mode); gl.uniform1f(pr.u.uBloomK, art.bloomK); gl.uniform1f(pr.u.uT, art.t); if (pr.u.uHalo) gl.uniform1f(pr.u.uHalo, art.halo || 0);
-    gl.uniform4f(pr.u.uStr, art.apex[0] * dpr, H - art.apex[1] * dpr, art.zoom, art.spin); gl.uniform2f(pr.u.uPivot, art.pivot[0] * dpr, H - art.pivot[1] * dpr);
+    const co = art.zoom > 0.002 ? courseOnScreen() : null, ap = co ? [co.x, co.y] : art.apex;
+    gl.uniform4f(pr.u.uStr, ap[0] * dpr, H - ap[1] * dpr, art.zoom * (co ? co.s * 0.5 : 1), art.spin);   // the streaks are drawn: the smear is for the glow of the sky gl.uniform2f(pr.u.uPivot, art.pivot[0] * dpr, H - art.pivot[1] * dpr);
     gl.uniform2f(pr.u.uRes, W, H); gl.uniform4f(pr.u.uRect, 0, 0, W, H);
     gl.uniform1f(pr.u.uDim, dim || 0); if (pr.u.uDimP) gl.uniform1f(pr.u.uDimP, dimP == null ? dim || 0 : dimP); gl.uniform1f(pr.u.uDpr, dpr);
     gl.uniform3fv(pr.u.uP, PAL); gl.uniform1f(pr.u.uReal, real); gl.uniform1f(pr.u.uSkyM, skyM);
@@ -380,7 +402,7 @@ export function createGL(canvas) {
     gl.enableVertexAttribArray(pr.aSize); gl.vertexAttribPointer(pr.aSize, 1, gl.FLOAT, false, 36, 16);
     gl.enableVertexAttribArray(pr.aMag); gl.vertexAttribPointer(pr.aMag, 1, gl.FLOAT, false, 36, 20);
     gl.enableVertexAttribArray(pr.aCol); gl.vertexAttribPointer(pr.aCol, 3, gl.FLOAT, false, 36, 24);
-    camU(pr, cam); gl.uniform1f(pr.u.uGain, gain); gl.uniform1f(pr.u.uDpr, 0.5);
+    camU(pr, cam); gl.uniform1f(pr.u.uGain, gain); gl.uniform1f(pr.u.uDpr, 0.5); lastCam = cam;
     gl.uniform3fv(pr.u.uVel, mot.v); gl.uniform1f(pr.u.uBeta, mot.b); gl.uniform3fv(pr.u.uObs, obs);
     gl.uniform1f(pr.u.uSpk, art.spk); gl.uniform1f(pr.u.uSpkS, art.spk > 0 ? art.spkS : 1);
     const streak = art.zoom > 0.002 || Math.abs(art.spin) > 0.002;
@@ -397,11 +419,23 @@ export function createGL(canvas) {
       gl.enableVertexAttribArray(tp.aK); gl.vertexAttribPointer(tp.aK, 2, gl.FLOAT, false, 44, 36);
       camU(tp, cam); gl.uniform1f(tp.u.uGain, gain); gl.uniform1f(tp.u.uDpr, dpr);
       gl.uniform3fv(tp.u.uVel, mot.v); gl.uniform1f(tp.u.uBeta, mot.b); gl.uniform3fv(tp.u.uObs, obs);
-      gl.uniform2f(tp.u.uApex, art.apex[0] * dpr, H - art.apex[1] * dpr); gl.uniform1f(tp.u.uZoom, art.zoom);
+      gl.uniform1f(tp.u.uZoom, art.zoom);
       gl.uniform2f(tp.u.uPivot, art.pivot[0] * dpr, H - art.pivot[1] * dpr); gl.uniform1f(tp.u.uSpin, art.spin);
       gl.uniform1f(tp.u.uSeg, trails.seg); gl.uniform1f(tp.u.uWid, art.wid);
       gl.drawArrays(gl.TRIANGLES, 0, trails.n);
       for (const a of [tp.aPos, tp.aSize, tp.aMag, tp.aCol, tp.aK]) gl.disableVertexAttribArray(a);
+    }
+    if (art.zoom > 0.002 && warp && art.warp !== 0) {
+      const wp = progs.warp; gl.useProgram(wp.p);
+      gl.bindBuffer(gl.ARRAY_BUFFER, warp.buf);
+      gl.enableVertexAttribArray(wp.aP); gl.vertexAttribPointer(wp.aP, 4, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(wp.aK); gl.vertexAttribPointer(wp.aK, 1, gl.FLOAT, false, 20, 16);
+      gl.uniform2f(wp.u.uRes, W, H); gl.uniform2f(wp.u.uC, cam.x * dpr, H - cam.y * dpr); gl.uniform1f(wp.u.uF, cam.f * dpr);
+      gl.uniformMatrix3fv(wp.u.uCam, false, colMajor(cam.M ? mul(cam.C, cam.M) : cam.C)); gl.uniform3fv(wp.u.uVel, mot.v);
+      gl.uniform1f(wp.u.uK, Math.min(1, art.zoom / 0.45)); gl.uniform1f(wp.u.uT, (performance.now() / 1000) % 4000);
+      gl.uniform1f(wp.u.uGain, gain); gl.uniform1f(wp.u.uDpr, dpr);
+      gl.drawArrays(gl.TRIANGLES, 0, Math.round(warp.n * (art.warp || 1)) * 6);
+      gl.disableVertexAttribArray(wp.aP); gl.disableVertexAttribArray(wp.aK);
     }
   }
 

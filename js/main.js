@@ -7,7 +7,7 @@ import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
 import * as F from './fg.js';
 import { create3D, MODELS, MODEL_IDS } from './w3d.js';
 import { createMap3D, setMapPal } from './map3d.js';
-import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
+import { audioInit, setMusic, setSfx, setMood, setScene, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -468,9 +468,11 @@ function artFrame(still) {
   else if (S.halo === false) { P.bloomK = 0; P.halo = 0; }                                    // Settings: no glow round bright light
   let zoom = 0;
   const nz = noseAt();
-  // the light tunnel on star trips (an artistic touch, Settings can turn it off)
-  if (!still && S.trip && S.trip.star && ART > 0 && S.tunnel !== false) zoom = clamp(betaNow() * 0.5, 0, 0.45);
-  Object.assign(P, { zoom, spin: 0, apex: [nz.x, nz.y], pivot: [W * 0.12, -H * 0.9], t: (t * 37) % 100 }, window.__artO);
+  // the light tunnel on star trips (an artistic touch, Settings can turn it off): it grows with the speed, already
+  // plain at the fusion drive's 3% of light speed and full from about half of it. The renderer aims it along the
+  // ship's course on the sky, whichever way the camera looks
+  if (!still && S.trip && S.trip.star && ART > 0 && S.tunnel !== false) zoom = 0.45 * clamp(Math.sqrt(betaNow() / 0.5), 0, 1);
+  Object.assign(P, { zoom, spin: 0, apex: [nz.x, nz.y], pivot: [W * 0.12, -H * 0.9], t: (t * 37) % 100, warp: lv < 2 ? 0.5 : 1 }, window.__artO);
   if (R && R.setArt) R.setArt(P);
   if (G && G.setArt) G.setArt(P.mode, P.t);
 }
@@ -1716,6 +1718,7 @@ function update(dt) {
   }
   hudT -= dt;
   if (hudT <= 0) { updateHUD(false); setMood(moodNow(), !!S.trip, sunAU()); radioTick(); hudT = 0.25; }
+  setScene(...placeSound());
   msgT -= dt; if (msgT <= 0) { checkMsgs(); msgT = 1; }
   if (Math.floor(t / 5) !== Math.floor((t - dt) / 5)) save();
 }
@@ -1786,6 +1789,19 @@ function holeStar(cam, dir, rad, col) {
   R.drawSun(cam.x + p[0] * k, cam.y - p[1] * k, dk, Math.max(2, dk * 0.3), 0, col);
 }
 // the hole to draw on the game screen and how near it is (1 = parked beside it)
+// what the ship's hull and radio receiver let you hear (audio.js, setScene): the drive and the light tunnel on a star
+// trip, and the radio of a place in orbit or in the 3D view. Moons inside a giant's magnetic field hear the giant
+const SOUND_OF = { sol: 'sun', heliopausa: 'helio', terra: 'earth', jupiter: 'jupiter', io: 'jupiter', europa: 'jupiter', ganimedes: 'jupiter', calisto: 'jupiter', saturno: 'saturn', tita: 'saturn', encelado: 'saturn' };
+const holeSound = id => (holeOf(id).disc ? 'hole:disc' : 'hole');
+function placeSound() {
+  if (S.trip) {
+    if (!S.trip.star) return [null];
+    const hh = holeHere();
+    return hh && hh.k > 0.5 ? [holeSound(hh.id)] : ['tunnel', clamp(Math.sqrt(betaNow() / 0.5), 0, 1)];
+  }
+  const id = view.id || S.loc;
+  return holeOf(id) ? [holeSound(id)] : [SOUND_OF[id] || null];
+}
 function holeHere() {
   if (!S.trip) return holeOf(S.loc) ? { id: S.loc, k: 1 } : null;
   if (!S.trip.star) return null;
