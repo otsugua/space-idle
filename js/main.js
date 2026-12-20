@@ -195,24 +195,40 @@ function gfxLevel() {
   const v = +(localStorage.getItem('si-gfx-auto') ?? 3); return isNaN(v) ? 3 : v;
 }
 function applyGfx() { if (G && G.setGfx) G.setGfx(gfxLevel()); }
-// the interface: 'vector' (thin glowing lines, the default) or 'print' (the 70s printed look). The page's colours and
-// faces follow html[data-ui]; this also recolours what is drawn on canvases: the marks over the view and the chart.
+// the interface: 'vector' (thin glowing lines, the default), three cassette-futurist terminals ('amber', 'phosphor',
+// 'schema') or 'print' (the 70s printed look). The page's colours and faces follow html[data-ui] (and html[data-dark] for
+// every style but print); this also recolours what is drawn on canvases: the marks over the view, the chart, the hangar.
 const UI_STYLE = {
   vector: { fg: { ink: '#02080b', cream: '#8af5ff', verm: '#ff4a3d', dred: '#b3261e', slate: '#3d8c97', ochre: '#ffd166', navy: '#1d5c8c' },
     map: { cream: 0x8af5ff, verm: 0xff4a3d, slate: 0x2e7d87, soft: 0x5fb7c2 }, mono: '"Share Tech Mono", monospace', wire: [0x8af5ff, 0x02080b], bar: '#02080b' },
+  amber: { fg: { ink: '#080403', cream: '#ffb347', verm: '#ff5233', dred: '#a52a17', slate: '#b4632a', ochre: '#ffd84a', navy: '#1f8a70' },
+    map: { cream: 0xffb347, verm: 0xff5233, slate: 0x8a4a1e, soft: 0xc98a48 }, mono: '"IBM Plex Mono", monospace', wire: [0xff9a3d, 0x080403], bar: '#080403' },
+  phosphor: { fg: { ink: '#010902', cream: '#4dff7c', verm: '#ff5a45', dred: '#a8281c', slate: '#1e8f45', ochre: '#c8ff4d', navy: '#145c30' },
+    map: { cream: 0x4dff7c, verm: 0xd4ff5a, slate: 0x1e6f3a, soft: 0x3fbf66 }, mono: '"VT323 SI", monospace', wire: [0x4dff7c, 0x010902], bar: '#010902' },
+  schema: { fg: { ink: '#040906', cream: '#a3ffc4', verm: '#ff4747', dred: '#8f1d1d', slate: '#3e7a55', ochre: '#ffb02e', navy: '#1d4a33' },
+    map: { cream: 0xa3ffc4, verm: 0xff4747, slate: 0x6e2a2a, soft: 0x5fae7c }, mono: '"JetBrains Mono", monospace', wire: [0xff5252, 0x040906], bar: '#040906' },
   print: { fg: null, map: null, mono: '"Space Mono", monospace', wire: null, bar: '#15110e' }
 };
-const uiName = () => (S && S.ui === 'print' ? 'print' : 'vector');
+// the order and the words in Settings › Interface
+const UI_LIST = [
+  ['vector', 'Vector', 'Thin glowing lines, like the vector screens of early space flight and arcades.'],
+  ['amber', 'Amber', 'An amber cathode-ray screen: red-orange frames, yellow numbers, teal-green controls.'],
+  ['phosphor', 'Phosphor', 'One green on black: dot-matrix glass, rounded bezels and segmented bars.'],
+  ['schema', 'Schematic', 'A ship\'s console: mint text, boxed labels, red line-work, amber alerts.'],
+  ['print', 'Print', 'The 1970s printed look: ink, paper and vermilion.']
+];
+const uiName = () => (S && UI_STYLE[S.ui] ? S.ui : 'vector');
 function applyUI() {
   const n = uiName(), u = UI_STYLE[n];
-  document.documentElement.dataset.ui = n;
+  const d = document.documentElement; d.dataset.ui = n;
+  if (n === 'print') delete d.dataset.dark; else d.dataset.dark = '';
   try { localStorage.setItem('si-ui', n); } catch (e) { }
   const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = u.bar;
   F.setPal(u.fg); setMapPal(u.map);
   HAZF = '700 11px ' + u.mono; SPOT = '700 10px ' + u.mono;
   if (MAP && !$('sheetMap').hidden) mapBuild();
 }
-// the hangar ship as a wireframe in the Vector interface (does nothing when nothing changed)
+// the hangar ship as a wireframe in the dark interfaces (does nothing when nothing changed but the colour)
 function wireShip() { const u = UI_STYLE[uiName()]; if (G && G.wire) G.wire(!!(hang.open && u.wire), u.wire && u.wire[0], u.wire && u.wire[1]); }
 F.initFG(fgc);
 let W = 1, H = 1, DPR = 1, Q = 1, qMax = 2, t = 0;
@@ -3505,6 +3521,7 @@ if (location.search.includes('debug')) window.__si = {
   // the incremental economy
   mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
   hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),
+  rareCard: i => showRare(SPECIMENS[i], 'H', 1400, { metal: 320, ice: 110, rare: 0.4 }), askRestart: () => askRestart(),
   comet: () => { spawnComet(); return comet; }, catchComet, cometObj: () => comet, setMetal: v => { S.res.metal = v; updateHUD(true); }, offline, openHangar, setTab: k => setTab(k) };
 // ----- buttons -----
 const toggleSheet = (id, render) => { const o = $(id).hidden; closeSheets(); closeHangar(); if (o) { $(id).hidden = false; render && render(); hint(''); } sfx.tap(); };
@@ -3629,8 +3646,10 @@ function showPlayed() {
 }
 function renderSettings() {
   const sw = (id, on, dis) => { const b = $(id); b.setAttribute('aria-checked', on); b.textContent = on ? 'ON' : 'OFF'; b.disabled = !!dis; };
-  { const v = uiName() === 'vector'; $('swUi').textContent = v ? 'VECTOR' : 'PRINT';
-    $('uiNote').textContent = v ? 'Thin glowing lines, like the vector screens of early space flight and arcades. Tap for the printed look.' : 'The 1970s printed look: ink, paper and vermilion. Tap for glowing vector lines.'; }
+  { const n = uiName(), box = $('uiPick');
+    if (!box.children.length) box.innerHTML = UI_LIST.map(([k, t]) => `<button class="uiopt" role="radio" data-ui="${k}">${t}</button>`).join('');
+    for (const b of box.children) b.setAttribute('aria-checked', b.dataset.ui === n);
+    $('uiNote').textContent = UI_LIST.find(u => u[0] === n)[2]; }
   sw('swMusic', S.music); sw('swSfx', S.sound); sw('swVibe', S.vibe && canVibe, !canVibe); sw('swTunnel', S.tunnel !== false); sw('swHalo', S.halo !== false);
   { const b = $('swGfx'), lv = gfxLevel(); b.textContent = gfxAuto() ? 'AUTO' : GFX_NAMES[lv].toUpperCase(); $('gfxNote').textContent = (gfxAuto() ? 'Now: ' : '') + GFX_NAMES[lv] + ['. Fastest.', '. Shadows and light from the world ahead.', '. Plus surface detail and shading in the corners.', '. Plus glow from engines and lights.'][lv]; }
   $('vibeNote').textContent = canVibe ? 'Short pulses when you catch an asteroid, upgrade, depart or arrive.' : "This browser doesn't allow vibration (browsers on iPhone and iPad never do).";
@@ -3643,7 +3662,7 @@ $('swSfx').onclick = () => { S.sound = !S.sound; applySound(); renderSettings();
 $('swVibe').onclick = () => { S.vibe = !S.vibe; renderSettings(); buzz(30); save(); };
 $('swTunnel').onclick = () => { S.tunnel = S.tunnel === false; renderSettings(); sfx.tap(); save(); };
 $('swHalo').onclick = () => { S.halo = S.halo === false; renderSettings(); sfx.tap(); save(); };
-$('swUi').onclick = () => { S.ui = uiName() === 'vector' ? 'print' : 'vector'; applyUI(); renderSettings(); sfx.tap(); save(); };
+$('uiPick').onclick = e => { const b = e.target.closest('.uiopt'); if (!b || b.dataset.ui === uiName()) return; S.ui = b.dataset.ui; applyUI(); renderSettings(); sfx.tap(); save(); };
 // auto, then cinematic down to simple, then auto again
 $('swGfx').onclick = () => { const o = ['auto', 3, 2, 1, 0], i = o.indexOf(S.gfx == null ? 'auto' : S.gfx); S.gfx = o[(i + 1) % o.length]; applyGfx(); renderSettings(); sfx.tap(); save(); };
 $('bRestart').onclick = () => { closeSheets(); askRestart(); sfx.tap(); };

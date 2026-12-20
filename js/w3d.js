@@ -817,10 +817,10 @@ void main(){
   // wireframe on or off; does nothing while neither the switch nor the ship has changed
   let wired = { on: false, ship: null, mod: null };
   function wire(on, col, fill) {
+    if (col != null) wireMat.color.setHex(col);       // cheap, and follows a change of interface while the hangar is open
+    if (fill != null) wireFill.color.setHex(fill);
     if (!ship || (on === wired.on && ship === wired.ship && modGroup === wired.mod)) return;
     wired = { on, ship, mod: modGroup };
-    if (col != null) wireMat.color.setHex(col);
-    if (fill != null) wireFill.color.setHex(fill);
     const list = []; ship.traverse(m => list.push(m));
     for (const m of list) {
       if (m.isLineSegments) { m.visible = m.userData.isWire ? on : !on; continue; }
