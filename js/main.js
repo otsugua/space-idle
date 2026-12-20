@@ -206,8 +206,26 @@ let L = norm([-0.8, 0.45, 0.3]);
 let fx = { shake: 0, flash: 0 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
 const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, tab: 'mods', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
 
+// Opened from the Home Screen the game always fills the screen, but iPadOS and iOS can hand the page a viewport one
+// status bar too short (worst when it opens in landscape), which left a strip along the bottom. There, trust the screen
+const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+if (STANDALONE) document.documentElement.classList.add('pwa');
+function viewSize() {
+  const w = innerWidth, h = innerHeight;
+  if (!STANDALONE) return [w, h];
+  const sw = screen.width, sh = screen.height, land = w > h;
+  const fullW = land ? Math.max(sw, sh) : Math.min(sw, sh), fullH = land ? Math.min(sw, sh) : Math.max(sw, sh);
+  // only when the page is as wide as the screen (not in Split View or a Stage Manager window) and only a bar short
+  if (Math.abs(w - fullW) <= 2 && h < fullH && fullH - h <= 80) return [w, fullH];
+  return [w, h];
+}
+function refit() { const [w, h] = viewSize(); if (w !== W || h !== H || Math.min(devicePixelRatio || 1, 2) !== DPR) resize(); }
 function resize() {
-  W = innerWidth; H = innerHeight;
+  [W, H] = viewSize();
+  const de = document.documentElement.style;
+  de.setProperty('--app-w', W + 'px'); de.setProperty('--app-h', H + 'px');
+  de.setProperty('--fix-b', Math.max(0, H - innerHeight) + 'px');   // the buttons stay where they could be seen before
+  $('gl').style.width = W + 'px'; $('gl').style.height = H + 'px';   // the picture keeps its true shape: round worlds stay round
   DPR = Math.min(devicePixelRatio || 1, 2);
   Q = Math.min(DPR, qMax);
   if (R) R.resize(Math.round(W * Q), Math.round(H * Q), Q);
@@ -3717,6 +3735,10 @@ addEventListener('keydown', e => {
 });
 addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('viewer').hidden) closeViewer(); else if (!$('cat').hidden) closeCat(); closeSheets(); closeHangar(); $('confirm').hidden = true; } });
 addEventListener('resize', resize);
+// the size can settle a moment after launch or after turning the device: look again
+addEventListener('orientationchange', () => setTimeout(refit, 350));
+window.visualViewport?.addEventListener('resize', refit);
+for (const ms of [300, 1200, 3000]) setTimeout(refit, ms);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { save(true); setPaused(true); } else { last = performance.now(); offline(); setPaused(false); } });
 addEventListener('pagehide', save);
 // any touch counts as playing (comets only come while you are)
