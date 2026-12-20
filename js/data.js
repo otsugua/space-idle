@@ -501,7 +501,7 @@ export const UPG = {
 export const SYSTEMS = ['eng', 'tank', 'shield', 'grab'];
 
 // Costs: metal grows steeply with each level (the modules make more and more of it); ice and rare metals,
-// which only come from catching asteroids and prospecting, grow gently. metal and ice in t, rare metals in kg.
+// which only come from catching asteroids, grow gently. metal and ice in t, rare metals in kg.
 (function costs() {
   const C = {
     eng: { metal: [45, 2.6], rare: [0.5, 1.52, 2] },

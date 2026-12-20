@@ -1,6 +1,6 @@
-// Sound: the on-board radio (two stations) and synthesised effects (Web Audio). Starts only after a tap.
-//  01 Drift: ambient, seven pieces composed live by the code; the first darkens as you leave the Sun behind
-//  02 Lagrange Nights: synthwave, four original tracks, also composed by the code (the same notes every time)
+// Sound: the on-board radio and synthesised effects (Web Audio). Starts only after a tap.
+//  01 Drift: ambient, fourteen pieces composed live by the code; the first darkens as you leave the Sun behind,
+//  the others are seeded so they play the same notes every time
 let ac = null, master = null, musicBus = null, sfxBus = null, verbIn = null, echoIn = null, noiseBuf = null;
 let musicOn = false, sfxOn = false, timer = 0, vol = 0.8;
 
@@ -109,7 +109,43 @@ const AMB = [
     chords: [{ b: 43, n: [55, 59, 62, 67] }, { b: 40, n: [55, 59, 64, 67] }, { b: 36, n: [55, 60, 64, 67] }, { b: 38, n: [54, 57, 62, 66] }],
     arp: { k: 'pluck', every: 0.5, pat: [0, 1, 2, 3, 2, 1, 3, 2], oct: 12, v: 0.05, grow: 48, p: 1 },
     bells: { k: 'bell', n: [79, 81, 83, 86], p: 0.08, v: 0.035 },
-    fact: 'Voyager 2 swung past Jupiter, Saturn and Uranus on its way to Neptune, a line-up of the giants that comes round about every 175 years.' }
+    fact: 'Voyager 2 swung past Jupiter, Saturn and Uranus on its way to Neptune, a line-up of the giants that comes round about every 175 years.' },
+  { name: 'Earthshine', by: 'Soft light on the Moon\'s dark side', seed: 101, beat: 2.2, bar: 8, dur: 301,
+    pad: 'warm', cut: 1600, pv: 0.024, bass: 0.1,
+    chords: [{ b: 38, n: [57, 62, 64, 66] }, { b: 35, n: [57, 59, 62, 66] }, { b: 43, n: [54, 59, 62, 67] }, { b: 45, n: [57, 59, 62, 64] }],
+    bells: { k: 'ep', n: [69, 71, 74, 76, 78, 81], p: 0.28, v: 0.05 },
+    fact: 'The faint glow on the dark part of a crescent Moon is sunlight bounced off Earth. Leonardo da Vinci worked this out around 1510.' },
+  { name: 'Kirkwood Gaps', by: 'Plucked notes, with gaps', seed: 113, g: 1.1, beat: 1.2, bar: 8, dur: 290,
+    pad: 'warm', cut: 1200, pv: 0.02, bass: 0.09,
+    chords: [{ b: 40, n: [55, 59, 62, 66] }, { b: 36, n: [55, 59, 64, 67] }, { b: 45, n: [55, 59, 60, 64] }, { b: 47, n: [54, 59, 62, 64] }],
+    arp: { k: 'pluck', every: 0.5, pat: [0, 2, 1, 3, 0, 3, 2, 1], oct: 12, v: 0.045, grow: 30, p: 0.72 },
+    fact: 'Lanes in the asteroid belt kept nearly empty by Jupiter. Daniel Kirkwood explained them in 1866: a rock there would be nudged by Jupiter at the same point of its orbit, again and again.' },
+  { name: 'Solar Wind', by: 'A long breath from the Sun', seed: 127, g: 1.7, beat: 2.6, bar: 8, dur: 312,
+    pad: 'warm', cut: 800, pv: 0.02, drone: [38, 45], dv: 0.045,
+    chords: [{ b: 38, n: [50, 57, 62, 64] }, { b: 36, n: [48, 55, 62, 64] }, { b: 34, n: [50, 53, 58, 62] }, { b: 38, n: [50, 57, 60, 65] }],
+    bells: { k: 'bell', n: [62, 64, 69, 72, 74], p: 0.08, v: 0.04 }, wind: { p: 0.85, v: 0.06 },
+    fact: 'The Sun blows a thin wind of charged particles out into space at about 400 km/s. It reaches Earth in about four days.' },
+  { name: 'L2', by: 'Holding still where the pulls balance', seed: 131, g: 1.4, beat: 1.8, bar: 8, dur: 298,
+    pad: 'glass', cut: 2800, pv: 0.028, bass: 0.07,
+    chords: [{ b: 41, n: [57, 60, 64, 71] }, { b: 41, n: [55, 59, 62, 67] }, { b: 45, n: [55, 60, 64, 67] }, { b: 38, n: [57, 60, 64, 65] }],
+    arp: { k: 'glint', every: 0.25, pat: [0, 1, 2, 3, 3, 2, 1, 0], oct: 24, v: 0.014, grow: 50, p: 0.6 },
+    fact: '1.5 million km beyond Earth, the pulls of the Sun and Earth balance, so a spacecraft there keeps pace with Earth. The James Webb Space Telescope works from there.' },
+  { name: 'Aurora', by: 'Shimmering curtains', seed: 149, g: 1.4, beat: 2, bar: 8, dur: 304,
+    pad: 'choir', cut: 2200, pv: 0.026, bass: 0.08,
+    chords: [{ b: 45, n: [56, 61, 64, 71] }, { b: 42, n: [57, 61, 64, 69] }, { b: 38, n: [57, 61, 66, 69] }, { b: 40, n: [57, 59, 61, 64] }],
+    arp: { k: 'glint', every: 0.5, pat: [3, 1, 2, 0, 2, 3, 1, 2], oct: 12, v: 0.012, grow: 60, p: 0.5 },
+    bells: { k: 'bell', n: [73, 76, 78, 80, 83], p: 0.1, v: 0.035 },
+    fact: 'The green of the aurora comes from oxygen atoms about 100 to 250 km up, struck by particles from the Sun.' },
+  { name: 'Pale Blue Dot', by: 'A slow chorale for a speck of light', seed: 163, g: 1.35, beat: 3.2, bar: 6, dur: 309,
+    pad: 'choir', cut: 2000, pv: 0.03, bass: 0.08,
+    chords: [{ b: 34, n: [53, 58, 62, 65] }, { b: 39, n: [55, 58, 63, 67] }, { b: 43, n: [55, 58, 62, 67] }, { b: 41, n: [53, 57, 60, 65] }, { b: 38, n: [53, 57, 62, 65] }],
+    bells: { k: 'bell', n: [74, 77, 79, 82, 86], p: 0.1, v: 0.04 },
+    fact: 'On 14 February 1990, Voyager 1 looked back from 6 billion km away. In its picture, Earth is a dot smaller than a single pixel.' },
+  { name: 'Oort Cloud', by: 'Almost nothing, very far away', seed: 179, g: 2, beat: 3, bar: 8, dur: 318,
+    pad: 'warm', cut: 520, pv: 0.02, drone: [31, 38], dv: 0.04,
+    chords: [{ b: 31, n: [43, 50, 55, 57] }, { b: 32, n: [44, 51, 55, 58] }, { b: 31, n: [43, 50, 53, 58] }],
+    bells: { k: 'bell', n: [74, 79, 81, 86], p: 0.06, v: 0.04 }, wind: { p: 0.4, v: 0.035 },
+    fact: 'A vast shell of icy bodies thought to surround the Sun, out to perhaps 100,000 times Earth\'s distance from it. No one has seen it directly: long-period comets are its only messengers.' }
 ];
 
 // ----- the voices
@@ -297,118 +333,12 @@ function ambPlayer(k, pos) {
   };
 }
 
-// ===================================================================== 02 · Lagrange Nights (synthwave)
-// chords as semitones above the key's root, natural minor
-const CH = { i: [0, 3, 7], III: [3, 7, 10], iv: [5, 8, 12], v: [7, 10, 14], V: [7, 11, 14], VI: [-4, 0, 3], VII: [-2, 2, 5] };
-const TRACKS = [
-  { name: 'Escape Velocity', bpm: 112, key: 57, prog: ['i', 'VI', 'III', 'VII'], arp: [0, 1, 2, 3, 2, 1, 2, 3], seed: 11, cut: 1700, hats: 16 },
-  { name: 'Night Side of Io', bpm: 90, key: 50, prog: ['i', 'VI', 'iv', 'V'], arp: [0, 2, 1, 3, 0, 2, 1, 3], seed: 23, cut: 1100, hats: 8 },
-  { name: 'Ion Trail', bpm: 104, key: 52, prog: ['i', 'VI', 'VII', 'v'], arp: [0, 1, 2, 3, 4, 3, 2, 1], seed: 37, cut: 1450, hats: 16 },
-  { name: 'Perihelion', bpm: 98, key: 54, prog: ['VI', 'VII', 'i', 'i'], arp: [0, 2, 3, 1, 2, 4, 3, 1], seed: 53, cut: 1900, hats: 8 }
-];
-// sections, in bars: which instruments play
-const FORM = [
-  [8, { pad: 1, arp: 0.4, hat: 0 }], [16, { pad: 1, arp: 1, kick: 1, snare: 1, hat: 1, bass: 1 }],
-  [16, { pad: 1, arp: 1, kick: 1, snare: 1, hat: 1, bass: 1, lead: 1 }], [8, { pad: 1, arp: 0.6, lead: 0.6 }],
-  [16, { pad: 1, arp: 1, kick: 1, snare: 1, hat: 1, bass: 1, lead: 1 }], [8, { pad: 1, arp: 0.5, kick: 0.5, hat: 0.5 }]
-];
-const FORM_BARS = FORM.reduce((a, f) => a + f[0], 0);
-const sectionAt = bar => { let b = bar; for (const f of FORM) { if (b < f[0]) return [f[1], b, f[0]]; b -= f[0]; } return [null]; };
-// a lead melody: a two-bar motif, answered by a variation, on chord tones and the notes of the scale
-const SCALE = [0, 2, 3, 5, 7, 8, 10];
-const RHY = [[0, 2, 3, 4, 6, 8, 11, 12], [0, 3, 6, 8, 10, 12, 14], [0, 2, 4, 7, 8, 10, 12], [0, 1.5, 3, 4, 6, 8, 9.5, 12]];
-function leadPhrase(tr) {
-  const r = seeded(tr.seed * 7 + 1), out = [];
-  for (let half = 0; half < 2; half++) {
-    const rhy = RHY[Math.floor(r() * RHY.length)];
-    for (let b = 0; b < 2; b++) {
-      const ch = CH[tr.prog[(half * 2 + b) % 4]];
-      rhy.forEach((s, i) => {
-        if (s >= 16) return;
-        const tone = i === 0 || r() < 0.55 ? ch[Math.floor(r() * 3)] : SCALE[Math.floor(r() * SCALE.length)];
-        const len = (rhy[i + 1] != null ? rhy[i + 1] : 16) - s;
-        out.push({ bar: half * 2 + b, step: s, len: Math.min(len, 4), m: 12 + ((tone % 12) + 12) % 12 + (r() < 0.2 ? 12 : 0) });
-      });
-    }
-  }
-  return out;
-}
-function kick(bus, t, duck) {
-  const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine';
-  o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
-  g.gain.setValueAtTime(0.6, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-  o.connect(g); g.connect(bus); o.start(t); o.stop(t + 0.45);
-  // the pads and the bass dip on every kick: the "pumping" of the genre
-  duck.gain.setValueAtTime(0.4, t); duck.gain.setTargetAtTime(1, t + 0.03, 0.09);
-}
-function noiseHit(bus, t, type, f, q, v, dec, verb) {
-  const s = ac.createBufferSource(); s.buffer = noiseBuf;
-  const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
-  const g = ac.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + dec);
-  s.connect(fl); fl.connect(g); route(g, bus, 0, verb); s.start(t, rnd() * 1.5); s.stop(t + dec + 0.02);
-}
-function snare(bus, t) {
-  noiseHit(bus, t, 'bandpass', 1900, 0.7, 0.42, 0.24, 0.9);
-  const o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(200, t); o.frequency.exponentialRampToValueAtTime(150, t + 0.1);
-  g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12); o.connect(g); g.connect(bus); o.start(t); o.stop(t + 0.15);
-}
-function synthNote(bus, m, t, len, { type = 'sawtooth', v = 0.06, cut = 1500, env = 0, a = 0.005, r = 0.12, det = 0, vib = 0, p = 0, verb = 0, echo = 0, q = 1 }) {
-  const g = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = q;
-  lp.frequency.setValueAtTime(cut + env, t); lp.frequency.setTargetAtTime(cut, t + a, Math.max(0.03, len * 0.3));
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.setValueAtTime(v, t + len); g.gain.linearRampToValueAtTime(0, t + len + r);
-  const os = det ? [-det, det] : [0];
-  for (const d of os) {
-    const o = ac.createOscillator(); o.type = type; o.frequency.value = mtof(m); o.detune.value = d;
-    if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = 5.6; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(vib, t + 0.25); l.connect(lg); lg.connect(o.detune); l.start(t); l.stop(t + len + r + 0.05); }
-    o.connect(lp); o.start(t); o.stop(t + len + r + 0.05);
-  }
-  lp.connect(g); route(g, bus, p, verb, echo);
-}
-function lagrangePlayer(k, pos) {
-  const tr = TRACKS[k], spb = 60 / tr.bpm, st = spb / 4, steps = FORM_BARS * 16;
-  const lead = leadPhrase(tr);
-  echo.delayTime.setTargetAtTime(spb * 0.75, ac.currentTime, 0.1);
-  let step = Math.max(0, Math.floor(pos / st)), t0 = ac.currentTime + 0.15 - step * st, duck = null, mix = null;
-  return {
-    dur: steps * st, t0,
-    schedule(bus, now) {
-      if (!duck) {
-        const comp = ac.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
-        comp.connect(bus); mix = ac.createGain(); mix.connect(comp); duck = ac.createGain(); duck.connect(mix);
-      }
-      while (step < steps && t0 + step * st < now + 0.8) {
-        const t = t0 + step * st, bar = Math.floor(step / 16), s = step % 16;
-        const [sec, inBar, secLen] = sectionAt(bar);
-        const fadeOut = bar >= FORM_BARS - 4 ? (FORM_BARS - bar) / 4 : 1;
-        const ch = CH[tr.prog[bar % 4]].map(x => x + tr.key);
-        if (sec) {
-          if (s === 0 && sec.pad) ch.forEach((m, i) => synthNote(duck, m, t, spb * 4 - 0.1, { v: 0.022 * fadeOut, cut: tr.cut * 0.7, a: 0.5, r: 1.2, det: 9, p: (i - 1) * 0.5, verb: 0.8 }));
-          if (sec.arp && s % 2 === 0 || sec.arp === 1 && tr.hats === 16) {
-            const pat = tr.arp, ix = pat[(s >> (tr.hats === 16 ? 0 : 1)) % pat.length], oct = Math.floor(ix / 3);
-            const sweep = tr.cut * (0.5 + 0.5 * Math.sin((bar * 16 + s) / 64 * Math.PI));
-            synthNote(mix, ch[ix % 3] + 12 * (oct + 1), t, st * 0.8, { type: 'square', v: 0.035 * sec.arp * fadeOut, cut: sweep, env: 900, r: 0.08, p: s % 4 < 2 ? -0.35 : 0.35, echo: 0.6, verb: 0.3 });
-          }
-          if (sec.bass && s % 2 === 0) synthNote(duck, ch[0] - 24 + (s % 4 === 2 && tr.hats === 8 ? 12 : 0), t, st * 1.6, { v: 0.13, cut: 280, env: 700, r: 0.06 });
-          if (sec.kick && s % 4 === 0 && (sec.kick === 1 || s === 0)) kick(mix, t, duck);
-          if (sec.snare && (s === 4 || s === 12)) snare(mix, t);
-          if (sec.hat && (tr.hats === 16 || s % 2 === 0)) noiseHit(mix, t, 'highpass', 7500, 0.5, (s % 4 === 2 ? 0.09 : 0.05) * sec.hat, s % 8 === 6 ? 0.16 : 0.04, 0);
-          if (sec.lead) for (const n of lead) if (n.bar === bar % 4 && n.step === s)
-            synthNote(mix, tr.key + n.m, t, n.len * st, { type: 'sawtooth', v: 0.05 * sec.lead * fadeOut, cut: 2300, env: 600, a: 0.02, r: 0.25, det: 6, vib: 14, echo: 0.45, verb: 0.5, p: 0.1 });
-          if (s === 0 && inBar === secLen - 1 && sec.snare) for (let f = 0; f < 4; f++) noiseHit(mix, t + (12 + f) * st, 'bandpass', 1500 + f * 300, 0.8, 0.12 + f * 0.05, 0.12, 0.6);
-        }
-        step++;
-      }
-    }
-  };
-}
-
 // ===================================================================== the radio
 export const STATIONS = [
-  { name: 'Drift', gen: 'Ambient · composed live by the ship', about: 'Slow pads and starlight, in seven pieces. The first, Drift, follows your distance from the Sun: warm near Earth, darker past the belt, almost silent beyond Neptune.', tracks: AMB.map(a => ({ t: a.name, by: a.by, dur: a.dur, fact: a.fact })) },
-  { name: 'Lagrange Nights', gen: 'Synthwave · original tracks', about: 'Four tracks composed for the ship, with drum machine, arpeggios and a lead synthesiser.', tracks: TRACKS.map(t => ({ t: t.name, by: 'Lagrange Nights', dur: FORM_BARS * 16 * 15 / t.bpm })) },
+  { name: 'Drift', gen: 'Ambient · composed live by the ship', about: 'Slow pads and starlight, in ' + AMB.length + ' pieces. The first, Drift, follows your distance from the Sun: warm near Earth, darker past the belt, almost silent beyond Neptune.', tracks: AMB.map(a => ({ t: a.name, by: a.by, dur: a.dur, fact: a.fact })) },
 ];
-const TRIM = [1, 1.25]; // the stations, brought to about the same loudness
-const radio = { st: 0, tr: [0, 0], player: null, bus: null, pos: 0, listeners: [] };
+const TRIM = [1]; // each station's loudness, so they all sound about as loud
+const radio = { st: 0, tr: [0], player: null, bus: null, pos: 0, listeners: [] };
 function stopPlayer() {
   if (!radio.player) return;
   const b = radio.bus, t = ac.currentTime;
@@ -422,7 +352,7 @@ function startPlayer(pos) {
   const k = radio.tr[radio.st];
   // each ambient piece has its own small trim, so none is much quieter than the rest
   radio.bus.gain.setTargetAtTime(TRIM[radio.st] * (radio.st === 0 ? AMB[k].g || 1 : 1), ac.currentTime + 0.1, 0.2);
-  radio.player = radio.st === 1 ? lagrangePlayer(k, pos || 0) : k === 0 ? driftPlayer(pos || 0) : ambPlayer(k, pos || 0);
+  radio.player = k === 0 ? driftPlayer(pos || 0) : ambPlayer(k, pos || 0);
   emit();
 }
 function emit() { for (const f of radio.listeners) f(); }
@@ -443,7 +373,7 @@ export function radioInfo() {
 }
 export function onRadio(f) { radio.listeners.push(f); }
 export function radioState() { return { st: radio.st, tr: radio.tr.slice(), vol }; }
-// older saves had a third station (classical): they come back to the first
+// older saves had other stations (classical, synthwave): they come back to Drift
 export function radioLoad(o) {
   if (!o) return;
   if (o.st != null) radio.st = o.st < STATIONS.length ? o.st : 0;

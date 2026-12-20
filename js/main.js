@@ -7,7 +7,6 @@ import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
 import * as F from './fg.js';
 import { create3D, MODELS, MODEL_IDS } from './w3d.js';
 import { createMap3D } from './map3d.js';
-import { MINES, MINE_HOW } from './mines.js';
 import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
 {
@@ -49,10 +48,9 @@ const fresh = () => ({
   age: 32, ship: 'KESTREL', model: null, named: false, mission: 1,
   msg: { got: [], sent: {} },
   visited: ['terra'], days: 0, born: Date.now(), t: Date.now(),
-  sound: true, music: true, vibe: true, radio: { st: 0, tr: [0, 0], vol: 0.8 }, hints: {}, caught: 0, seen: {}, tc: {}, th: {}, spec: {}, skyOff: 0.6, started: false,
+  sound: true, music: true, vibe: true, radio: { st: 0, tr: [0], vol: 0.8 }, hints: {}, caught: 0, seen: {}, tc: {}, th: {}, spec: {}, skyOff: 0.6, started: false,
   fit: { xp: 0, today: 0, day: 0, t: 0, mode: 'run' }, jetsAt: 0,
-  // prospecting: for each world, the sites found (f) and the loads being dug (j)
-  mine: {}, defl: 0, hits: 0, mined: 0,
+  defl: 0, hits: 0,
   // Volume II: ex = days that passed on Earth beyond the ship's own (time dilation); ly = light-years travelled
   vol2: false, ex: 0, ly: 0,
   // the machines on board (count of each), everything ever produced, the legacy bonus (%) and the outposts left behind
@@ -221,7 +219,7 @@ function resize() {
   homeAngle();
   dust = Array.from({ length: Math.round(clamp(W * H / 9000, 40, 110)) }, () => newDust(true));
   if (hang.open) requestAnimationFrame(layoutHangar);
-  if (!$('viewer').hidden) Object.assign(view, { x: W / 2, y: H * (mineOn() && !wide() ? 0.36 : 0.5), R: fitR(view.id, W, H) });
+  if (!$('viewer').hidden) Object.assign(view, { x: W / 2, y: H * 0.5, R: fitR(view.id, W, H) });
   else if (!$('cat').hidden) requestAnimationFrame(renderCat);
 }
 const uiScale = () => clamp(Math.min(W, H) / 430, 0.72, 1.35);
@@ -928,11 +926,6 @@ function haulOf(p, o) {
   return h;
 }
 const haulLines = h => [h.metal > 0.05 && '+' + fT(h.metal) + ' metal', h.ice > 0.05 && '+' + fT(h.ice) + ' ice', h.rare > 0.004 && '+' + fKg(h.rare) + ' rare metals'].filter(Boolean);
-function planetAt(x, y) {
-  let hit = null;
-  for (const p of shownPoses()) if (p.R >= 12 && Math.hypot(p.x - x, p.y - y) < p.R && BODIES[p.id] && LOOK[p.id]) hit = p.id;
-  return hit;
-}
 // the rock nearest a point on the screen, if one is close
 // Rocks in reach that are off the screen (behind you, above, below) get a mark at the edge, pointing to them.
 // Tapping a mark turns the camera toward it.
@@ -1038,8 +1031,6 @@ function onTap(x, y) {
   // a rock: the harpoon aims itself ahead of it
   const o = rockAt(x, y);
   if (o) { aimAt(o, x, y); return; }
-  // a planet opens in the viewer
-  const id = planetAt(x, y); if (id) { openViewer(id); return; }
   // a double tap on empty space brings the camera home
   if (t - lastTap.t < 0.35 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) { recentre(); lastTap.t = -9; return; } // zoom back
   lastTap = { t, x, y };
@@ -1363,8 +1354,7 @@ function drawComet(a) {
 // ---------- Mission Control's goals for the trip ----------
 // Up to three small jobs each trip. Mission Control cannot send cargo across space: what it can send is
 // information. Each goal met earns tracking time on the big radio dishes on Earth, and a finer fix on your path
-// trims the arrival burn, so propellant is left over. Meet them all and it sends an orbiter's map of the world
-// ahead: one prospecting site found before you arrive.
+// trims the arrival burn, so propellant is left over. Meet them all for a little more.
 const niceT = x => x < 10 ? Math.round(x) : x < 100 ? Math.round(x / 5) * 5 : x < 1000 ? Math.round(x / 50) * 50 : Math.round(x / 500) * 500;
 function makeGoals(secs, reg) {
   const R0 = REGIONS[reg], mix = R0.mix, rate = R0.rate, n = secs < 45 ? 1 : secs < 90 ? 2 : 3;
@@ -1417,140 +1407,10 @@ function goalDone(g) {
   setTimeout(() => floatText('Goal met · Mission Control', ['Finer course fix uplinked', x > 0.05 ? '+' + fT(x) + ' propellant saved on arrival' : 'Tank already full'], Math.max(12, x0 - 120), y0 + 30, false), 700);
   if (all && tr.goals.length > 1) {
     tr.tip = 1;
-    const m = MINES[tr.to], x2 = m ? 0 : burnTrim(tr);
-    setTimeout(() => floatText('Every goal met', m ? ['Orbiter map of ' + BODIES[tr.to].name + ' uplinked', 'One prospecting site already found'] : ['Extra tracking time', '+' + fT(x2) + ' propellant saved'], Math.max(12, x0 - 120), y0 + 30, false), 3300);
+    const x2 = burnTrim(tr);
+    setTimeout(() => floatText('Every goal met', ['Extra tracking time', x2 > 0.05 ? '+' + fT(x2) + ' propellant saved' : 'Tank already full'], Math.max(12, x0 - 120), y0 + 30, false), 3300);
   }
   renderGoals(); showGoals(5000); updateHUD(true);
-}
-
-// ---------- prospecting: mining the world you orbit, in its 3D view ----------
-// Turn the world under the scanner at the centre of the view: the signal grows as a site comes under it. A site
-// that has been found can be worked: a drone goes down, digs for 5 to 30 seconds and comes back with a load.
-const DRONES = 2, SCAN_DEG = 9;
-const mineOf = id => (S.mine[id] = S.mine[id] || { f: {}, j: {} });
-const siteDir = s => { const a = s.la * Math.PI / 180, o = s.lo * Math.PI / 180; return [Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)]; };
-const mineHere = () => !S.trip && S.visited.length >= 2 && MINES[S.loc] ? MINES[S.loc] : null;
-const mineOn = () => view.mode === 'viewer' && view.id === S.loc && !!mineHere();
-const RES_NAME = { ice: 'water ice', metal: 'metal', rare: 'rare metals', prop: 'propellant' };
-const fRes = (r, x) => (r === 'rare' ? fKg(x) : fT(x)) + ' ' + RES_NAME[r];
-// a drone's dig: 5 to 30 seconds. Each site's m (its old time in minutes) still says which are slow;
-// the load shrinks with the shorter wait, so mining earns a little more per minute than before, not ten times more
-const digSecs = s => Math.round(5 + clamp((s.m - 1.5) / 2.5, 0, 1) * 25);
-function loadOf(s) {
-  const k = Math.sqrt(digSecs(s) / (s.m * 60));
-  if (s.r === 'prop') return UPG.tank.lv[S.lv.tank - 1].cap * 0.06 * s.k * Math.max(0.5, k * 1.6);
-  return Math.max(s.k * 0.8 * goodCatch()[s.r], s.k * 0.03 * avgCost()[s.r]) * k;
-}
-// jobs saved before the change finish within 30 seconds too
-const jobDur = j => Math.min(j.dur, 30000);
-const jobReady = j => Date.now() >= j.t0 + jobDur(j);
-const mine = { hold: 0, tick: 0, sel: -1, key: '', sig: 0, moved: -9, py: 0, pp: 0, marks: [], note: '' };
-// the world's own frame in the viewer, exactly as it is drawn
-function mineM() {
-  const V = M3.mul(view.C0, M3.tr(camRot(view.pitch, view.yaw)));
-  return M3.mul(M3.mul(M3.Ry(view.spin), heroBase(view.id)), V);
-}
-function mineOpen() {
-  const on = mineOn(), box = $('mnMarks');
-  $('mine').hidden = !on; $('mnRet').hidden = !on; box.innerHTML = ''; mine.marks = []; mine.key = ''; mine.sel = -1; mine.hold = 0; mine.note = '';
-  if (!on) return;
-  const def = MINES[view.id], st = mineOf(view.id);
-  def.sites.forEach((s, i) => {
-    const b = document.createElement('button'); b.className = 'mk hid'; b.innerHTML = `<i></i><b>${esc(s.n)}</b>`;
-    b.setAttribute('aria-label', s.n);
-    b.addEventListener('pointerdown', e => e.stopPropagation());
-    b.onclick = e => { e.stopPropagation(); mine.sel = i; mine.note = ''; sfx.tap(); };
-    box.appendChild(b); mine.marks.push(b);
-  });
-  // a load that is ready is shown first
-  const r = def.sites.findIndex((s, i) => st.j[i] && jobReady(st.j[i]));
-  mine.sel = r >= 0 ? r : def.sites.findIndex((s, i) => st.f[i]);
-  if (!S.hints.mine2) { S.hints.mine2 = 1; }
-}
-function foundSite(i, quiet) {
-  const st = mineOf(view.id), s = MINES[view.id].sites[i];
-  st.f[i] = 1; mine.hold = 0; mine.sel = i; mine.note = 'Site found';
-  if (!quiet) { play('upgrade', true); buzz([20, 40, 60]); }
-  save();
-}
-function mineSend(i) {
-  const def = MINES[view.id], st = mineOf(view.id), s = def.sites[i];
-  if (st.j[i] || Object.keys(st.j).length >= DRONES) return;
-  st.j[i] = { t0: Date.now(), dur: digSecs(s) * 1000, amt: loadOf(s), r: s.r };
-  mine.note = ''; play('shoot'); buzz(14); save();
-}
-function mineCollect(id, i, quiet) {
-  const st = mineOf(id), j = st.j[i]; if (!j || !jobReady(j)) return 0;
-  let got = j.amt;
-  if (j.r === 'prop') {
-    got = Math.min(j.amt, UPG.tank.lv[S.lv.tank - 1].cap - S.res.prop);
-    if (got < 0.05) { if (!quiet) mine.note = 'Tank full: the load waits for you'; return 0; }
-    S.res.prop += got;
-  } else S.res[j.r] += got;
-  delete st.j[i]; S.mined = (S.mined || 0) + 1;
-  if (!quiet) { mine.note = 'Collected · +' + fRes(j.r, got); play('grab'); buzz([12, 40, 22]); }
-  updateHUD(true); save();
-  return got;
-}
-// leaving: loads that are ready come along, drones still at work are called back
-function recallDrones() {
-  const id = S.loc, st = S.mine[id]; if (!st || !MINES[id]) return;
-  let lost = 0;
-  for (const i of Object.keys(st.j)) { if (!mineCollect(id, i, true)) lost++; }
-  st.j = {};
-  if (lost) toast(MINE_HOW[MINES[id].how].units.replace(/^./, c => c.toUpperCase()) + ' called back', false);
-}
-function mineStep(dt) {
-  if (!mineOn() || vt.dir !== 0 || vt.k < 1) return;
-  const def = MINES[view.id], how = MINE_HOW[def.how], st = mineOf(view.id), M = mineM(), Mt = M3.tr(M), bc = M3.mv(M, [0, 0, 1]), Rz = view.R * view.zoom;
-  if (view.yaw !== mine.py || view.pitch !== mine.pp) { mine.py = view.yaw; mine.pp = view.pitch; mine.moved = t; }
-  let best = 0, near = -1, found = 0;
-  def.sites.forEach((s, i) => {
-    const b = siteDir(s), mk = mine.marks[i];
-    if (st.f[i]) found++;
-    else { const ang = Math.acos(clamp(vdot(b, bc), -1, 1)) * 180 / Math.PI, sg = clamp(1 - (ang - SCAN_DEG) / 70, 0, 1); if (sg > best) { best = sg; near = i; } }
-    if (!mk) return;
-    const n = M3.mv(Mt, b), vis = !!st.f[i] && n[2] > 0.06, j = st.j[i];
-    mk.className = 'mk' + (vis ? '' : ' hid') + (i === mine.sel ? ' sel' : '') + (j ? (jobReady(j) ? ' ready' : ' work') : '');
-    if (vis) mk.style.transform = `translate(${(view.x + n[0] * Rz).toFixed(1)}px,${(view.y - n[1] * Rz).toFixed(1)}px)`;
-    if (j && !jobReady(j)) mk.style.setProperty('--p', clamp((Date.now() - j.t0) / jobDur(j), 0, 1).toFixed(3));
-  });
-  mine.sig = best;
-  const all = found === def.sites.length;
-  if (near >= 0) {
-    if (best >= 0.999) { mine.hold += dt; if (mine.hold > 0.7) { foundSite(near); found++; } }
-    else mine.hold = Math.max(0, mine.hold - dt * 2);
-    mine.tick -= dt;
-    if (best > 0.1 && t - mine.moved < 1.2 && mine.tick <= 0) { sfx.tick(best > 0.85); mine.tick = lerp(0.8, 0.09, best * best); }
-  }
-  // the scanner's footprint, at the centre of the disc
-  const ret = $('mnRet'), rr = Math.max(14, Rz * Math.sin(SCAN_DEG * Math.PI / 180));
-  ret.hidden = all;
-  if (!all) { ret.style.transform = `translate(${view.x.toFixed(1)}px,${view.y.toFixed(1)}px)`; ret.style.setProperty('--r', rr.toFixed(1) + 'px'); ret.style.setProperty('--h', clamp(mine.hold / 0.7, 0, 1).toFixed(2)); ret.classList.toggle('hot', best > 0.85); }
-  // the panel
-  const busy = Object.keys(st.j).length, sel = mine.sel, s = sel >= 0 && st.f[sel] ? def.sites[sel] : null, j = s ? st.j[sel] : null;
-  const left = j ? Math.max(0, Math.ceil((j.t0 + jobDur(j) - Date.now()) / 1000)) : 0;
-  const key = [view.id, found, busy, sel, left, Math.round(best * 24), mine.note, Math.round(S.res.prop)].join();
-  if (key === mine.key) return;
-  mine.key = key;
-  $('mnKick').textContent = how.kick + ' · ' + found + ' of ' + def.sites.length + ' sites found';
-  $('mnStat').textContent = (DRONES - busy) + ' of ' + DRONES + ' ' + how.units + ' free';
-  $('mnScan').hidden = all;
-  $('mnBar').style.transform = `scaleX(${best.toFixed(3)})`;
-  $('mnTxt').textContent = best >= 0.999 ? 'Hold still…' : best > 0.85 ? 'Very strong' : best > 0.6 ? 'Strong' : best > 0.3 ? 'Faint' : 'No signal';
-  $('mnSite').hidden = !s;
-  $('mnHelp').hidden = !!s;
-  if (!s) $('mnHelp').textContent = (found ? 'Tap a marker to work a site. ' : '') + (all ? '' : 'Drag to turn the world under the ring: the signal grows as a site comes under it. ') + (how.note || '');
-  else {
-    $('mnName').textContent = s.n;
-    $('mnRes').textContent = 'Yields ' + RES_NAME[s.r] + ' · about ' + fRes(s.r, j ? j.amt : loadOf(s)).replace(' ' + RES_NAME[s.r], '') + ' a load · ' + digSecs(s) + ' s';
-    $('mnFact').textContent = s.f;
-    const b = $('mnGo');
-    if (!j) { b.disabled = busy >= DRONES; b.textContent = busy >= DRONES ? 'Both ' + how.units + ' are busy' : how.send; b.className = 'btn'; }
-    else if (jobReady(j)) { b.disabled = false; b.textContent = 'Collect · +' + fRes(j.r, j.amt); b.className = 'btn pulse'; }
-    else { b.disabled = true; b.textContent = how.busy + ' · ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ' left'; b.className = 'btn'; }
-  }
-  $('mnNote').textContent = mine.note; $('mnNote').hidden = !mine.note;
 }
 
 // ---------- letters from home (they travel at the speed of light) ----------
@@ -1615,7 +1475,7 @@ function starCheck(id) {
 function departStar(to) {
   if (S.trip) return;
   const c = starCheck(to); if (!c.go) return;
-  recallDrones(); endStreak(true);
+  endStreak(true);
   const op = leaveOutpost();
   S.res.prop = 0; // the whole tank, burnt on the way out and on the way in
   const days = c.pr.tau * 365.25;
@@ -1641,7 +1501,6 @@ function depart(to, kind) {
   if (S.trip) return;
   const c = check(to), o = c.opts.find(x => x.kind === kind);
   if (!o || !o.go) return;
-  recallDrones();
   const op = leaveOutpost();
   S.res.prop = Math.max(0, S.res.prop - o.use);
   const secs = playSeconds(o.days);
@@ -1665,8 +1524,6 @@ function arrive() {
   S.days += tr.days; S.loc = tr.to; S.trip = null;
   if (!S.visited.includes(tr.to)) S.visited.push(tr.to);
   if (tr.to === 'heliopausa') S.vol2 = true;
-  // every goal met: Mission Control's map shows one prospecting site
-  if (tr.tip && MINES[tr.to]) { const st = mineOf(tr.to), i = MINES[tr.to].sites.findIndex((q, j) => !st.f[j]); if (i >= 0) st.f[i] = 1; }
   hazT = hazGap();
   if (isV2(tr.to)) queueHere(tr.to); else queueFor(tr.to, auOf(tr.to));
   closeHangar(true); menu(false);
@@ -1700,7 +1557,6 @@ let last = performance.now(), hudT = 0, msgT = 0, slow = 0;
 function update(dt) {
   t += dt;
   stepViewerMove(dt);
-  mineStep(dt);
   if (S.trip && tripP() >= 1) arrive();
   const tl = targetLight();
   L = norm(L.map((x, i) => lerp(x, tl[i], Math.min(1, dt * 1.5))));
@@ -2321,21 +2177,10 @@ function updateHUD(full) {
     $('hDay').textContent = tr.star ? fYears(p * tr.pr.tau) + ' · Earth ' + earthYear() : tr.days >= 2 ? 'Day ' + nf(day, 0) : fDays(p * tr.days);
   }
   if (full || !$('sheetMap').hidden || Math.random() < 0.2) $('bMap').classList.toggle('pulse', canGoSomewhere());
-  const act = actNow(); $('bAct').hidden = !act; if (act && $('bAct').textContent !== act.label) $('bAct').textContent = act.label;
-  $('bAct').classList.toggle('pulse', !!(act && act.hot));
-  if (act && !S.hints.mine && S.started && S.hints.ship && $('hint').hidden && $('card').hidden && !hang.open && sheetsShut()) { S.hints.mine = 1; hint('New here: prospecting. Tap Prospect, then turn the world to sweep it for ice and ore.', 9000); }
   if (S.started && !S.hints.ship && (anyUpgrade() || S.res.metal >= MODULES[0].cost) && $('hint').hidden && $('card').hidden && !hang.open && $('sheetMap').hidden && $('sheetMsg').hidden) hint('Something to build: open the menu ☰, then Ship.');
   syncDots();
   if (hang.open) renderHangar(full);
 }
-
-// ----- things to do where you are -----
-function actNow() {
-  const def = mineHere(); if (!def) return null;
-  const st = mineOf(S.loc), ready = Object.values(st.j).filter(jobReady).length;
-  return { label: ready ? 'Collect ' + ready + ' →' : def.how === 'launch' ? 'Supplies →' : 'Prospect →', go: () => openViewer(S.loc), hot: ready > 0 };
-}
-$('bAct').onclick = () => { const a = actNow(); if (a) { sfx.tap(); a.go(); } };
 
 // ----- map -----
 let sel = null;
@@ -3394,9 +3239,6 @@ function openViewer(id) {
   else { vt.k = 1; vt.dir = 0; }
   zoomBy(1);
   $('cat').hidden = true;
-  mineOpen();
-  // the world stays in the middle of the screen; on a tall screen it moves up, clear of the prospecting panel
-  if (mineOn() && !wide()) view.y = H * 0.36;
   $('viewer').hidden = false; viewerUI(true, hero ? 600 : 0); overlay();
   R && R.want(id, true);
   if (!S.hints.viewer) S.hints.viewer = 1;
@@ -3411,13 +3253,12 @@ function closeViewer() {
   }
   $('viewer').hidden = true; vt.k = 0; vt.dir = 0;
   if (view.back) { $('cat').hidden = false; renderCat(); } else { view.id = null; view.mode = null; }
-  mineOpen();
   overlay();
 }
 function viewerDone() {
   $('viewer').hidden = true; $('viewer').classList.remove('fade', 'closing');
   view.id = null; view.mode = null; vt.dir = 0; vt.k = 0;
-  mineOpen(); updateHUD(true);
+  updateHUD(true);
   if (vt.a0) { const a = vt.a0; cam3.az = cam3.taz = a.az; cam3.el = cam3.tel = a.el; cam3.dk = cam3.tdk = a.dk; vt.a0 = null; }
   fgc.style.opacity = ''; overlay();
 }
@@ -3436,13 +3277,7 @@ $('vIn').onclick = e => { e.stopPropagation(); zoomBy(1.4); };
 $('vOut').onclick = e => { e.stopPropagation(); zoomBy(1 / 1.4); };
 $('vReset').onclick = e => { e.stopPropagation(); view.zoom = 1; view.yaw = 0; view.pitch = P0; zoomBy(1); };
 $('vClose').onclick = e => { e.stopPropagation(); closeViewer(); };
-['vIn', 'vOut', 'vReset', 'vClose', 'vHud', 'mine'].forEach(k => $(k).addEventListener('pointerdown', e => e.stopPropagation()));
-$('mnGo').onclick = e => {
-  e.stopPropagation();
-  if (!mineOn() || mine.sel < 0) return;
-  const j = mineOf(view.id).j[mine.sel];
-  if (j) mineCollect(view.id, mine.sel); else mineSend(mine.sel);
-};
+['vIn', 'vOut', 'vReset', 'vClose', 'vHud'].forEach(k => $(k).addEventListener('pointerdown', e => e.stopPropagation()));
 $('gTog').onclick = () => { const e = $('goals'); if (e.classList.contains('min')) showGoals(8000); else { clearTimeout(goalT); e.classList.add('min'); $('gTog').setAttribute('aria-expanded', 'false'); } sfx.tap(); };
 // put the interface away (in orbit, while travelling and in the viewer); the eye, or the H key, brings it back
 let hudOff = false;
@@ -3458,11 +3293,59 @@ $('vHud').onclick = e => { e.stopPropagation(); setHud(!hudOff); };
 addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && !e.metaKey && !e.ctrlKey && !(e.target.closest && e.target.closest('input,textarea')) && !$('ui').classList.contains('off') && $('setup').hidden) setHud(!hudOff); });
 $('cView').onclick = () => { $('card').hidden = true; openViewer(S.loc); };
 
+// ----- wallpaper: the picture as it is now, without the interface, at the screen's full sharpness -----
+// Only the sky, worlds, ship and rocks go in (the WebGL layers); buttons, labels and aim marks stay out.
+// The picture is encoded at once, inside the tap, so the share sheet is still allowed to open (Save Image on iPad).
+let shotBusy = false;
+function wallpaper() {
+  if (shotBusy || !R) return; shotBusy = true;
+  const d = Math.min(devicePixelRatio || 1, 3), w = Math.round(W * d), h = Math.round(H * d), g3q = Math.min(Q, 1.5), big = Q < d || g3q < d;   // a phone's full sharpness, up to 3×
+  let url = '';
+  try {
+    if (big) { R.resize(w, h, d); if (G) G.resize(W, H, d); }
+    render();
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    g.drawImage(glc, 0, 0, w, h);
+    const cs = getComputedStyle(g3c), a = +cs.opacity;
+    if (cs.display !== 'none' && cs.visibility !== 'hidden' && a > 0) { g.globalAlpha = a; g.drawImage(g3c, 0, 0, w, h); g.globalAlpha = 1; }
+    url = c.toDataURL('image/jpeg', 0.94);
+  } catch (e) { console.error(e); }
+  if (big) { R.resize(Math.round(W * Q), Math.round(H * Q), Q); if (G) G.resize(W, H, g3q); }
+  shotBusy = false;
+  if (!url.startsWith('data:image/jpeg')) { toast('The picture could not be made', true); return; }
+  const fx = $('shotFx'); fx.classList.add('on'); void fx.offsetWidth; requestAnimationFrame(() => fx.classList.remove('on'));
+  play('shoot'); buzz(10);
+  const bin = atob(url.slice(url.indexOf(',') + 1)), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const where = view.id && BODIES[view.id] ? BODIES[view.id].name : S.trip ? 'to ' + BODIES[S.trip.to].name : BODIES[S.loc] ? BODIES[S.loc].name : 'space';
+  const day = new Date().toISOString().slice(0, 10);
+  const name = ('space-idle-' + where + '-' + day).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-') + '.jpg';
+  const file = new File([bytes], name, { type: 'image/jpeg' });
+  const download = () => {
+    const a = document.createElement('a'), u = URL.createObjectURL(file);
+    a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 20000);
+    toast('Picture saved · ' + w + ' × ' + h);
+  };
+  if (location.search.includes('debug')) window.__shot = { name, w, h, size: file.size, url };   // for the tests
+  // phones and tablets: the share sheet (Save Image puts it in Photos); elsewhere, a download
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: 'Space Idle' }).catch(e => { if (e && e.name !== 'AbortError') download(); });
+  } else download();
+}
+$('bShot').onclick = e => { e.stopPropagation(); menu(false); wallpaper(); };
+$('vShot').onclick = e => { e.stopPropagation(); wallpaper(); };
+$('vShot').addEventListener('pointerdown', e => e.stopPropagation());
+addEventListener('keydown', e => { if ((e.key === 'p' || e.key === 'P') && !e.metaKey && !e.ctrlKey && !(e.target.closest && e.target.closest('input,textarea')) && $('setup').hidden) wallpaper(); });
+
 // test hook, only with ?debug in the address
 if (location.search.includes('debug')) window.__si = {
   place: list => { pruneRocks(() => false); for (const q of list) { const dir = rayDir(q.sx, q.sy), k = q.z / -vdot(CV.rows[2], dir), p = vadd(CV.pos, vsc(dir, k)), info = ROCKS[q.type] || ROCKS.C, d = q.d;
     addRock({ type: q.type, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * (info.d || 1), d, rad: q.rad || d / 2, scale: 1, p, v: [0, 0, 0], vr: 0.15, x: 0, y: 0, z: -1, r: 0, split: !!q.split, seed: q.seed || 7, state: 'free', spec: q.spec != null ? SPECIMENS[q.spec] : null, photo: !!q.photo, dist: q.photo ? 120 : 0, age: 0, heavy: !!q.heavy }); } },
- depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, mine, mineM, mineOf, foundSite, mineSend, mineCollect, view, MINES, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
+ depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, view, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
   // Volume II tests: jump to a place, or start a trip to the stars part-way through
   MAP: () => MAP, R: () => R, mapSkyCam, mapBuild, mapState, mapSelect, mapHere, openViewer, zoomBy,
   goto: (id, lv) => { S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
@@ -3492,9 +3375,9 @@ $('bShip').onclick = viaMenu(() => { openHangar(); sfx.tap(); });
 $('bMap2').onclick = viaMenu(() => toggleSheet('sheetMap', () => renderMap(true)));
 $('hClose').onclick = () => { closeHangar(); sfx.tap(); };
 document.querySelectorAll('.panel .close').forEach(b => { if (b.id !== 'hClose') b.onclick = () => { closeSheets(); sfx.tap(); }; });
-// ----- radio: two stations from the ship's own library -----
+// ----- radio: stations from the ship's own library (the dial shows only when there are two or more) -----
 const fmtT = x => Math.floor(x / 60) + ':' + pad2(Math.floor(x % 60));
-const DIAL = [80, 220];
+const DIAL = STATIONS.map((_, i) => STATIONS.length < 2 ? 150 : 80 + i * 140 / (STATIONS.length - 1));
 function dialSVG() {
   let tk = '';
   for (let x = 10; x <= 290; x += 7) tk += `<path d="M${x} 20v${DIAL.some(d => Math.abs(d - x) < 4) ? 14 : 6}"/>`;
@@ -3502,6 +3385,8 @@ function dialSVG() {
   return `<svg viewBox="0 0 300 64" aria-hidden="true"><path class="base" d="M6 20H294"/><g class="tk">${tk}</g>${lab}<g id="needle"><path d="M0 8V40"/><circle cx="0" cy="8" r="3.4"/></g></svg>`;
 }
 $('dial').innerHTML = dialSVG();
+$('dial').hidden = STATIONS.length < 2; $('dial').setAttribute('aria-valuemax', STATIONS.length);
+$('rNote').textContent = STATIONS.length < 2 ? 'Pieces stored in the ship\'s computer, so they play anywhere in space.' : STATIONS.length + ' stations stored in the ship\'s computer, so they play anywhere in space. Drag the needle to tune.';
 function setNeedle(x) { $('needle').style.transform = `translateX(${x}px)`; }
 // tune by choice: turning to a station or a track means you want to hear it
 function listen(st, k) {

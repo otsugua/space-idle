@@ -66,6 +66,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--verm);outline-o
 .ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;flex:none}
 .badge.dot{top:-5px;right:-5px;min-width:12px;width:12px;height:12px;padding:0}
 #bHud{order:-1}
+#bShot{order:-2}
+#shotFx{position:fixed;inset:0;background:var(--cream);opacity:0;pointer-events:none;z-index:60;transition:opacity .45s ease-out}
+#shotFx.on{opacity:.55;transition:none}
 #menu{position:absolute;right:var(--gr);top:calc(var(--gt) + 54px);width:236px;background:rgba(21,17,14,.96);border:1.5px solid var(--cream);padding:6px 0 0;z-index:6;animation:inD .2s ease-out}
 #menu button{width:100%;min-height:46px;display:flex;align-items:center;gap:14px;padding:0 16px;font:700 12px Jost,sans-serif;letter-spacing:.24em;text-transform:uppercase;text-align:left;position:relative}
 #menu button:hover,#menu button:focus-visible{background:rgba(242,232,211,.1)}
@@ -85,8 +88,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--verm);outline-o
 #bMap{width:56px;height:56px;border-radius:50%;background:var(--verm);color:var(--ink);display:grid;place-items:center;flex:none;box-shadow:0 0 0 1.5px var(--verm)}
 #bMap .ic{width:26px;height:26px;stroke-width:1.4}
 #bMap.pulse{animation:pulse 1.4s steps(2) infinite}
-#bAct.pill{min-height:44px;padding:0 18px;border:1.5px solid var(--cream);background:rgba(21,17,14,.8);font:700 12px Jost,sans-serif;letter-spacing:.24em;text-transform:uppercase;white-space:nowrap;flex:none}
-#bAct.pill.pulse{background:var(--cream);color:var(--ink)}
 #hint{bottom:calc(var(--gb) + 84px)}
 #toast{top:calc(var(--gt) + 96px);z-index:5}
 /* travelling: the counter, the menu, the course and the radio; the rest comes with the menu */
@@ -97,7 +98,7 @@ body.travel.peek #hair{display:none}
 body.travel #hint{bottom:calc(var(--gb) + 56px)}
 body.travel:not(.peek):not(.nohud):not(.hangar) #np.live{display:flex}
 body.hangar #top,body.hangar #bot,body.hangar #tr,body.hangar #hair,body.hangar #hint,body.hangar #menu{opacity:0;pointer-events:none!important;visibility:hidden}
-body.nohud #top,body.nohud #bot,body.nohud #ctr,body.nohud #hair,body.nohud #hint,body.nohud #toast,body.nohud #storm,body.hangar #storm,body.nohud #tr>:not(#bHud),body.nohud #menu{opacity:0;pointer-events:none!important;visibility:hidden}
+body.nohud #top,body.nohud #bot,body.nohud #ctr,body.nohud #hair,body.nohud #hint,body.nohud #toast,body.nohud #storm,body.hangar #storm,body.nohud #tr>:not(#bHud):not(#bShot),body.nohud #menu{opacity:0;pointer-events:none!important;visibility:hidden}
 .m{display:block;height:6px;border:1px solid var(--cream);margin-top:4px}.m u{display:block;height:100%;background:var(--verm)}
 #bMap.pulse{animation:pulse 1.4s steps(2) infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 4px rgba(224,89,47,.35)}}
@@ -110,8 +111,10 @@ body.travel #hair{display:flex}
 /* the interface can be put away to look at the view: only the eye stays, faint, to bring it back */
 .hud .off,.nohud .hud .on{display:none}
 .nohud .hud .off{display:block}
-body.nohud #bHud,#viewer.nohud #vHud{opacity:.5;background:transparent;border-color:rgba(242,232,211,.45)}
+body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opacity:.5;background:transparent;border-color:rgba(242,232,211,.45)}
 #vHud{position:absolute;right:calc(var(--gr) + 54px);top:var(--gt)}
+#vShot{position:absolute;right:calc(var(--gr) + 108px);top:var(--gt)}
+#viewer.nohud #vShot{right:calc(var(--gr) + 54px)}
 #viewer.nohud .vt,#viewer.nohud .vb,#viewer.nohud #vHint,#viewer.nohud #vClose{opacity:0;pointer-events:none;visibility:hidden}
 #viewer.nohud #vHud{right:var(--gr)}
 #hint,#toast{position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:min(92vw,560px);padding:9px 16px;background:var(--ink);border:1.5px solid var(--cream);font:400 14px/1.45 "Space Mono",monospace;text-align:center}
@@ -530,7 +533,7 @@ body.over #ui,body.over #hangar,body.over #card,body.over #fx{visibility:hidden;
 #viewer .vb{position:absolute;left:0;right:0;bottom:var(--gb);display:flex;justify-content:center;align-items:center;gap:10px;padding:0 var(--gr) 0 var(--gx)}
 #viewer .vb .icon{font:400 26px/1 Jost,sans-serif}
 #viewer .vb .ghost{background:var(--ink)}
-/* streaks, trip goals, prospecting */
+/* streaks and trip goals */
 #streak{position:absolute;left:0;top:0;display:grid;grid-template-columns:auto auto;column-gap:8px;align-items:center;padding:5px 10px 7px;background:rgba(21,17,14,.82);border:1.5px solid var(--verm)}
 #streak[hidden]{display:none}
 #streak b{font:800 30px/1 "Saira Condensed",Jost,sans-serif;color:var(--verm);letter-spacing:.04em}
@@ -563,39 +566,6 @@ body.over #ui,body.over #hangar,body.over #card,body.over #fx{visibility:hidden;
 #goals.min #gList,#goals.min #gTog .k{display:none}
 #goals.min #gPips{margin-left:0}
 body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #goals{display:none}
-#mine{position:absolute;left:var(--gx);bottom:calc(var(--gb) + 62px);width:min(318px,calc(100vw - var(--gx) - var(--gr)));background:rgba(21,17,14,.9);border:1.5px solid var(--cream);padding:10px 12px 12px;cursor:default;display:grid;gap:8px}
-#mine[hidden],#mnRet[hidden],#mnScan[hidden],#mnSite[hidden],#mnHelp[hidden],#mnNote[hidden]{display:none}
-#mine .k{margin:0;color:var(--verm);font:700 10px Jost,sans-serif;letter-spacing:.2em;text-transform:uppercase}
-#mnStat{margin:2px 0 0;font:400 12px "Space Mono",monospace;color:var(--soft)}
-#mnScan{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;font:400 12px "Space Mono",monospace}
-#mnScan u{height:8px;background:repeating-linear-gradient(90deg,var(--rule) 0 2px,transparent 2px 6px);display:block;overflow:hidden;text-decoration:none}
-#mnBar{display:block;height:100%;background:var(--verm);transform-origin:left;transform:scaleX(0);text-decoration:none}
-#mnTxt{font-style:normal;min-width:84px;text-align:right}
-#mnHelp{margin:0;font:400 12px/1.45 "Space Mono",monospace;color:var(--soft)}
-#mnSite{display:grid;gap:6px}
-#mnName{margin:0;font:700 19px/1.1 Jost,sans-serif;letter-spacing:.06em;text-transform:uppercase}
-#mnRes{margin:0;font:700 12px "Space Mono",monospace}
-#mnFact{margin:0;font:400 12px/1.45 "Space Mono",monospace;color:var(--soft)}
-#mnGo{min-height:44px;width:100%;margin-top:2px;font-size:12px;letter-spacing:.14em;padding:0 10px}
-#bAct.pulse,#mnGo.pulse{animation:pulse 1.4s steps(2) infinite}
-#mnGo:disabled{opacity:.55;cursor:default}
-#mnNote{margin:0;font:700 12px "Space Mono",monospace;color:var(--ochre)}
-#mnMarks,#mnRet{position:absolute;left:0;top:0}
-#mnMarks{pointer-events:none}
-.mk{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;color:var(--cream);display:block}
-.mk.hid{display:none}
-.mk i{position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px;border:2px solid var(--cream);background:var(--ink);transform:rotate(45deg)}
-.mk b{position:absolute;left:36px;top:50%;transform:translateY(-50%);font:700 10px "Space Mono",monospace;white-space:nowrap;background:var(--ink);padding:1px 5px;display:none}
-.mk.sel b,.mk.ready b{display:block}
-.mk.sel i{border-color:var(--verm);box-shadow:0 0 0 4px rgba(224,89,47,.35)}
-.mk.work i{background:conic-gradient(var(--ochre) calc(var(--p,0)*1turn),var(--ink) 0);border-radius:50%;transform:none;width:16px;height:16px;margin:-8px}
-.mk.ready i{background:var(--verm);border-color:var(--cream);animation:mkr 1s infinite}
-@keyframes mkr{0%{box-shadow:0 0 0 0 rgba(224,89,47,.7)}100%{box-shadow:0 0 0 9px rgba(224,89,47,0)}}
-#mnRet{width:0;height:0;pointer-events:none}
-#mnRet::before{content:"";position:absolute;left:calc(var(--r,20px)*-1);top:calc(var(--r,20px)*-1);width:calc(var(--r,20px)*2);height:calc(var(--r,20px)*2);border:1.5px dashed var(--cream);border-radius:50%;opacity:.75;box-shadow:inset 0 0 0 calc(var(--h,0)*6px) rgba(224,89,47,.55)}
-#mnRet.hot::before{border-color:var(--verm);border-style:solid;opacity:1}
-#mnRet::after{content:"";position:absolute;left:-3px;top:-3px;width:6px;height:6px;background:var(--cream);border-radius:50%}
-#viewer.nohud #mine,#viewer.nohud #mnMarks,#viewer.nohud #mnRet{opacity:0;pointer-events:none;visibility:hidden}
 #vMsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--ink);padding:6px 12px;font:400 13px "Space Mono",monospace}
 #vHint{position:absolute;left:50%;bottom:calc(var(--gb) + 60px);transform:translateX(-50%);font:400 12px "Space Mono",monospace;color:var(--soft);white-space:nowrap;text-shadow:0 0 6px var(--ink)}
 .cbtn{margin-top:10px;width:100%}
@@ -655,12 +625,18 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
 }
 @media (max-width:560px){
   #tr{gap:8px}
-  #place{max-width:calc(50vw - 120px);font-size:11px;letter-spacing:.22em}
+  /* three buttons in the corner: the title keeps the left, the metal counter goes just below them */
+  #place{max-width:calc(100vw - var(--gx) - var(--gr) - 172px);font-size:11px;letter-spacing:.22em}
+  #ctr{top:calc(var(--gt) + 58px)}
+  body.hangar #ctr{top:calc(var(--gt) + 2px)}
   #cMetal{font-size:30px}
   #res{gap:14px}
   #res .m{width:40px}
-  #toast{top:calc(var(--gt) + 90px)}
-  #np{max-width:calc(100vw - var(--gx) - var(--gr) - 64px)}
+  #toast{top:calc(var(--gt) + 136px)}
+  #viewer .vt{right:calc(var(--gr) + 170px)}
+  #goals{top:calc(var(--gt) + 112px)}
+  #viewer .vt .k{overflow-wrap:anywhere}
+  #np{max-width:calc(100vw - var(--gx) - var(--gr) - 172px)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.ft{opacity:1}}
 
@@ -713,7 +689,7 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
 </style>
 </head>
 <body>
-<canvas id="gl" aria-label="Space. Tap an asteroid to harpoon it, drag to look around your ship, or tap a planet to see it in 3D. The menu opens your ship."></canvas>
+<canvas id="gl" aria-label="Space. Tap an asteroid to harpoon it, or drag to look around your ship. The menu opens your ship."></canvas>
 <canvas id="g3" aria-hidden="true"></canvas>
 <canvas id="fg"></canvas>
 <div id="fx"><div id="streak" hidden><b id="skN">×2</b><span><i>Streak</i><em id="skB"></em></span><u><s id="skBar"></s></u></div></div>
@@ -722,6 +698,7 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
     <header id="top"><p id="place"><i aria-hidden="true">●</i><span id="placeN">Earth</span></p></header>
   <div id="ctr" aria-label="Metal"><b id="cMetal">0 t</b><span id="cRate"></span><em id="cBoost" hidden></em></div>
   <div id="tr">
+    <button id="bShot" class="icon shot" aria-label="Save this view as a picture" title="Save this view as a picture (P)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 6.5h3.2l1.5-2.2h5.6l1.5 2.2h3.2v9.2h-15z"/><circle cx="10" cy="11" r="3.1"/></svg></button>
     <button id="bMenu" class="icon" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 8h10M3 11h10"/></svg><span id="badge2" class="badge dot" hidden></span></button>
     <button id="bHud" class="icon hud" aria-label="Hide the interface" title="Hide the interface (H)" aria-pressed="false"><svg class="on" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/></svg><svg class="off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/><path d="M3 17 17 3"/></svg></button>
   </div>
@@ -746,7 +723,6 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
       <span class="r" title="Water ice"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v14M2 4.5l12 7M14 4.5l-12 7"/></svg><b id="rIce">0</b></span>
       <span class="r" title="Rare metals"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5L13.5 8 8 14.5 2.5 8z"/><path d="M5.5 8h5"/></svg><b id="rRare">0</b></span>
     </div>
-    <button id="bAct" class="pill" hidden></button>
     <button id="bMap" class="rnd" aria-label="Map"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M10.8 5.2L9 9 5.2 10.8 7 7z"/></svg></button>
   </footer>
 
@@ -758,7 +734,7 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
 
   <section id="sheetRadio" class="panel" hidden aria-label="Radio">
     <div class="ph"><div><p class="k">On-board radio</p><h2 class="pt">Radio</h2></div><button class="close" aria-label="Close">×</button></div>
-    <p class="note">Two stations stored in the ship's computer, so they play anywhere in the Solar System. Drag the needle to tune.</p>
+    <p class="note" id="rNote"></p>
     <div id="dial" role="slider" tabindex="0" aria-label="Station" aria-valuemin="1" aria-valuemax="2" aria-valuenow="1"></div>
     <div class="transport">
       <button id="rPrev" class="icon" aria-label="Previous track"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M5 4h2v12H5zM16 4v12L8 10z"/></svg></button>
@@ -771,7 +747,7 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
 
   <section id="sheetSet" class="panel" hidden aria-label="Settings">
     <div class="ph"><div><p class="k">Ship's computer</p><h2 class="pt">Settings</h2></div><button class="close" aria-label="Close">×</button></div>
-    <div class="sw"><div><p><b>Music</b></p><p class="note">The on-board radio: ambient and synthwave. Choose a station with the radio button.</p></div><button id="swMusic" class="tog" role="switch" aria-checked="true" aria-label="Music">ON</button></div>
+    <div class="sw"><div><p><b>Music</b></p><p class="note">The on-board radio: ambient pieces composed by the ship. Open the radio from the menu to choose one.</p></div><button id="swMusic" class="tog" role="switch" aria-checked="true" aria-label="Music">ON</button></div>
     <div class="sw"><div><p><b>Sound effects</b></p><p class="note">Tethers, captures, engines and alarms.</p></div><button id="swSfx" class="tog" role="switch" aria-checked="true" aria-label="Sound effects">ON</button></div>
     <div class="sw"><div><p><b>Vibration</b></p><p class="note" id="vibeNote"></p></div><button id="swVibe" class="tog" role="switch" aria-checked="true" aria-label="Vibration">ON</button></div>
     <div class="sw"><div><p><b>Graphics</b></p><p class="note" id="gfxNote"></p></div><button id="swGfx" class="tog wide" aria-label="Graphics">AUTO</button></div>
@@ -855,18 +831,10 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
 <section id="viewer" hidden aria-label="World viewer">
   <div class="vt"><p class="k" id="vKick">World viewer</p><h2 class="ti" id="vName"></h2><p class="s" id="vSub"></p></div>
   <button id="vClose" class="close" aria-label="Close the viewer">×</button>
+  <button id="vShot" class="icon shot" aria-label="Save this view as a picture" title="Save this view as a picture (P)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 6.5h3.2l1.5-2.2h5.6l1.5 2.2h3.2v9.2h-15z"/><circle cx="10" cy="11" r="3.1"/></svg></button>
   <button id="vHud" class="icon hud" aria-label="Hide the interface" aria-pressed="false"><svg class="on" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/></svg><svg class="off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/><path d="M3 17 17 3"/></svg></button>
   <p id="vMsg" hidden>Generating…</p>
   <p id="vHint">Drag to turn · pinch or scroll to zoom</p>
-  <div id="mnRet" hidden></div>
-  <div id="mnMarks"></div>
-  <div id="mine" hidden>
-    <div><p class="k" id="mnKick"></p><p id="mnStat"></p></div>
-    <div id="mnScan"><span>Signal</span><u><s id="mnBar"></s></u><em id="mnTxt"></em></div>
-    <p id="mnHelp"></p>
-    <div id="mnSite" hidden><h3 id="mnName"></h3><p id="mnRes"></p><p id="mnFact"></p><button id="mnGo" class="btn"></button></div>
-    <p id="mnNote" role="status" hidden></p>
-  </div>
   <div class="vb">
     <button id="vOut" class="icon" aria-label="Zoom out">−</button>
     <button id="vReset" class="ghost">Reset view</button>
@@ -916,5 +884,6 @@ body.map3d:has(#sheetMap:not([hidden])) #bot{visibility:hidden}
 </section>
 
 <script type="module" src="js/main.js"></script>
+<div id="shotFx" aria-hidden="true"></div>
 </body>
 </html>
