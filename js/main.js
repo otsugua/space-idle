@@ -216,7 +216,7 @@ function resize() {
   homeAngle();
   dust = Array.from({ length: Math.round(clamp(W * H / 9000, 40, 110)) }, () => newDust(true));
   if (hang.open) requestAnimationFrame(layoutHangar);
-  if (!$('viewer').hidden) Object.assign(view, { x: W / 2 + (mineOn() && wide() ? 70 : 0), y: H * (mineOn() && !wide() ? 0.36 : 0.5), R: fitR(view.id, W, H) });
+  if (!$('viewer').hidden) Object.assign(view, { x: W / 2, y: H * (mineOn() && !wide() ? 0.36 : 0.5), R: fitR(view.id, W, H) });
   else if (!$('cat').hidden) requestAnimationFrame(renderCat);
 }
 const uiScale = () => clamp(Math.min(W, H) / 430, 0.72, 1.35);
@@ -423,6 +423,7 @@ function artFrame(still) {
   const P = Object.assign({}, ARTP[ART] || ARTP[3]);
   const lv = gfxLevel();
   if (lv < 2) { P.bloomK = 0; P.halo = 0; P.spk = 0; P.relief = (P.relief || 0) * 0.5; }   // the slow levels skip the glow passes
+  else if (S.halo === false) { P.bloomK = 0; P.halo = 0; }                                    // Settings: no glow round bright light
   let zoom = 0;
   const nz = noseAt();
   // the light tunnel on star trips (an artistic touch, Settings can turn it off)
@@ -2902,7 +2903,7 @@ function askDepart(go) {
 }
 // A new mission from Earth orbit: choose age and name again; settings and the catalogue stay
 function newMission() {
-  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, radio: S.radio, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
+  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, halo: S.halo, radio: S.radio, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
     hints: { ship: S.hints.ship, tap: S.hints.tap, peek: S.hints.peek, heavy: S.hints.heavy, photo: S.hints.photo, rare1: S.hints.rare1, planet: S.hints.planet },
     // the catalogue is kept from one mission to the next
     spec: S.spec, tc: S.tc, th: S.th, seen: S.seen };
@@ -3365,8 +3366,8 @@ function openViewer(id) {
   zoomBy(1);
   $('cat').hidden = true;
   mineOpen();
-  // room for the prospecting panel: the world moves up on a tall screen, and a little to the right on a wide one
-  if (mineOn()) { if (wide()) view.x = W / 2 + 70; else view.y = H * 0.36; }
+  // the world stays in the middle of the screen; on a tall screen it moves up, clear of the prospecting panel
+  if (mineOn() && !wide()) view.y = H * 0.36;
   $('viewer').hidden = false; viewerUI(true, hero ? 600 : 0); overlay();
   R && R.want(id, true);
   if (!S.hints.viewer) S.hints.viewer = 1;
@@ -3564,7 +3565,7 @@ function showPlayed() {
 }
 function renderSettings() {
   const sw = (id, on, dis) => { const b = $(id); b.setAttribute('aria-checked', on); b.textContent = on ? 'ON' : 'OFF'; b.disabled = !!dis; };
-  sw('swMusic', S.music); sw('swSfx', S.sound); sw('swVibe', S.vibe && canVibe, !canVibe); sw('swTunnel', S.tunnel !== false);
+  sw('swMusic', S.music); sw('swSfx', S.sound); sw('swVibe', S.vibe && canVibe, !canVibe); sw('swTunnel', S.tunnel !== false); sw('swHalo', S.halo !== false);
   { const b = $('swGfx'), lv = gfxLevel(); b.textContent = gfxAuto() ? 'AUTO' : GFX_NAMES[lv].toUpperCase(); $('gfxNote').textContent = (gfxAuto() ? 'Now: ' : '') + GFX_NAMES[lv] + ['. Fastest.', '. Shadows and light from the world ahead.', '. Plus surface detail and shading in the corners.', '. Plus glow from engines and lights.'][lv]; }
   $('vibeNote').textContent = canVibe ? 'Short pulses when you catch an asteroid, upgrade, depart or arrive.' : "This browser doesn't allow vibration (browsers on iPhone and iPad never do).";
   showPlayed();
@@ -3574,6 +3575,7 @@ $('swMusic').onclick = () => { S.music = !S.music; applySound(); renderSettings(
 $('swSfx').onclick = () => { S.sound = !S.sound; applySound(); renderSettings(); sfx.tap(); save(); };
 $('swVibe').onclick = () => { S.vibe = !S.vibe; renderSettings(); buzz(30); save(); };
 $('swTunnel').onclick = () => { S.tunnel = S.tunnel === false; renderSettings(); sfx.tap(); save(); };
+$('swHalo').onclick = () => { S.halo = S.halo === false; renderSettings(); sfx.tap(); save(); };
 // auto, then cinematic down to simple, then auto again
 $('swGfx').onclick = () => { const o = ['auto', 3, 2, 1, 0], i = o.indexOf(S.gfx == null ? 'auto' : S.gfx); S.gfx = o[(i + 1) % o.length]; applyGfx(); renderSettings(); sfx.tap(); save(); };
 $('bRestart').onclick = () => { closeSheets(); askRestart(); sfx.tap(); };
