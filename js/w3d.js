@@ -407,6 +407,8 @@ export function create3D(canvas) {
   };
   const setHullRes = (w, h, k) => hullMats.forEach(m => { m.uniforms.uRes.value.set(w, h); m.uniforms.uK.value = k; });
   const edgeMat = new THREE.LineBasicMaterial({ color: 0x15110e, transparent: true, opacity: 0.75 });
+  // the Vector interface shows the ship in the hangar as a wireframe: lit edges over a dark fill that hides the lines behind
+  const wireMat = new THREE.LineBasicMaterial({ color: 0x8af5ff }), wireFill = new THREE.MeshBasicMaterial({ color: 0x02080b, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const shipHull = hullMat(1.6), rockHull = hullMat(1.8);
   { shipHull.uniforms.uCol.value.setRGB(0.95, 0.91, 0.82); rockHull.uniforms.uCol.value.setRGB(0.95, 0.91, 0.82); }
   // a rim of light round every edge, added to the surface's own glow
@@ -453,7 +455,7 @@ export function create3D(canvas) {
     g.traverse(m => { if (m.isMesh && !m.userData.decal) { m.geometry.dispose(); m.material.dispose(); } });
     return out;
   }
-  function disposeTree(o) { o.traverse(m => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.material && m.material !== shipHull && m.material !== rockHull && m.material !== edgeMat) { if (m.material.map && m.material.map !== haloTex) m.material.map.dispose(); m.material.dispose(); } }); }
+  function disposeTree(o) { o.traverse(m => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.userData.om) { if (m.userData.om !== shipHull) m.userData.om.dispose(); m.userData.om = null; } if (m.material && m.material !== shipHull && m.material !== rockHull && m.material !== edgeMat && m.material !== wireMat && m.material !== wireFill) { if (m.material.map && m.material.map !== haloTex) m.material.map.dispose(); m.material.dispose(); } }); }
   function buildShip(model, name, no) {
     const g = bake(BUILD[model] ? BUILD[model](name, no) : wren(name, no), model === 'petrel' ? 32 : 30);
     const bb = new THREE.Box3().setFromObject(g);
@@ -812,7 +814,30 @@ void main(){
     if (RT) resize(W, H, PR);
   }
   lightsFor();
+  // wireframe on or off; does nothing while neither the switch nor the ship has changed
+  let wired = { on: false, ship: null, mod: null };
+  function wire(on, col, fill) {
+    if (!ship || (on === wired.on && ship === wired.ship && modGroup === wired.mod)) return;
+    wired = { on, ship, mod: modGroup };
+    if (col != null) wireMat.color.setHex(col);
+    if (fill != null) wireFill.color.setHex(fill);
+    const list = []; ship.traverse(m => list.push(m));
+    for (const m of list) {
+      if (m.isLineSegments) { m.visible = m.userData.isWire ? on : !on; continue; }
+      if (!m.isMesh || m.isSprite || m.userData.decal) continue;
+      const mt = m.userData.om || m.material;
+      if (mt.type === 'ShaderMaterial' && mt !== shipHull) continue;   // plumes and glows stay as they are
+      if (on) {
+        if (!m.userData.om) m.userData.om = m.material;
+        m.material = wireFill;
+        if (mt === shipHull) { m.visible = false; continue; }
+        if (!m.userData.wl) { const l = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 14), wireMat); l.userData.isWire = true; m.add(l); m.userData.wl = l; }
+        m.userData.wl.visible = true;
+      } else if (m.userData.om) { m.material = m.userData.om; m.userData.om = null; m.visible = true; if (m.userData.wl) m.userData.wl.visible = false; }
+    }
+  }
   return {
+    wire,
     setArt: (n, t) => { post.uniforms.uArt.value = n; post.uniforms.uT.value = t || 0; },
     renderWith: (sc, c, o = {}) => { if (!RT) return; renderer.setRenderTarget(RT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(sc, c);
       renderer.setRenderTarget(null); renderer.clear(); post.uniforms.uScene.value = RT.texture; post.uniforms.uDpr.value = PR; const ao = post.uniforms.uAO.value; post.uniforms.uAO.value = o.ao == null ? 0 : o.ao;

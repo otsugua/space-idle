@@ -6,7 +6,7 @@ import { plan, playSeconds, sysOf, helioA, dryMass, deltaVMax } from './orbits.j
 import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
 import * as F from './fg.js';
 import { create3D, MODELS, MODEL_IDS } from './w3d.js';
-import { createMap3D } from './map3d.js';
+import { createMap3D, setMapPal } from './map3d.js';
 import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
 {
@@ -195,6 +195,25 @@ function gfxLevel() {
   const v = +(localStorage.getItem('si-gfx-auto') ?? 3); return isNaN(v) ? 3 : v;
 }
 function applyGfx() { if (G && G.setGfx) G.setGfx(gfxLevel()); }
+// the interface: 'vector' (thin glowing lines, the default) or 'print' (the 70s printed look). The page's colours and
+// faces follow html[data-ui]; this also recolours what is drawn on canvases: the marks over the view and the chart.
+const UI_STYLE = {
+  vector: { fg: { ink: '#02080b', cream: '#8af5ff', verm: '#ff4a3d', dred: '#b3261e', slate: '#3d8c97', ochre: '#ffd166', navy: '#1d5c8c' },
+    map: { cream: 0x8af5ff, verm: 0xff4a3d, slate: 0x2e7d87, soft: 0x5fb7c2 }, mono: '"Share Tech Mono", monospace', wire: [0x8af5ff, 0x02080b], bar: '#02080b' },
+  print: { fg: null, map: null, mono: '"Space Mono", monospace', wire: null, bar: '#15110e' }
+};
+const uiName = () => (S && S.ui === 'print' ? 'print' : 'vector');
+function applyUI() {
+  const n = uiName(), u = UI_STYLE[n];
+  document.documentElement.dataset.ui = n;
+  try { localStorage.setItem('si-ui', n); } catch (e) { }
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = u.bar;
+  F.setPal(u.fg); setMapPal(u.map);
+  HAZF = '700 11px ' + u.mono; SPOT = '700 10px ' + u.mono;
+  if (MAP && !$('sheetMap').hidden) mapBuild();
+}
+// the hangar ship as a wireframe in the Vector interface (does nothing when nothing changed)
+function wireShip() { const u = UI_STYLE[uiName()]; if (G && G.wire) G.wire(!!(hang.open && u.wire), u.wire && u.wire[0], u.wire && u.wire[1]); }
 F.initFG(fgc);
 let W = 1, H = 1, DPR = 1, Q = 1, qMax = 2, t = 0;
 let ship = null; // the 3D ship's measurements: harpoon tips, engines, labelled points, bounding box (metres)
@@ -1248,7 +1267,7 @@ function hazardStep(dt) {
   if (away()) { nudge(h, 1.6); return; }
   if (vlen(vsub(h.p, shipT())) < h.rad + shipHit()) impact(h);
 }
-const HAZF = '700 11px "Space Mono", monospace';
+let HAZF = '700 11px "Space Mono", monospace';
 function drawHazards(ctx, a) {
   for (const o of rocks) {
     if (!o.haz || o.state !== 'free' || !(o.z > 0.3)) continue;
@@ -1695,7 +1714,7 @@ function shownPoses() {
   for (const p of poses()) { const s = reproj(p.x, p.y); if (s) out.push({ ...p, x: s[0], y: s[1], V }); }
   return out;
 }
-const SPOT = '700 10px "Space Mono", monospace';
+let SPOT = '700 10px "Space Mono", monospace';
 // dust and stream grit, projected; a speck behind the ship is hidden by it
 function drawGrit(a) {
   const ctx = F.getCtx(), r = shipRect(), sd = proj(shipT())[2], tr = !!S.trip, dv = dustV(), D = d0();
@@ -2006,7 +2025,7 @@ function render() {
       // too close to the lens: out of the way
       o.mesh.visible = o.z > o.rad * 1.2 + 0.5;
     }
-    if (mapOpen) MAP.frame(); else G.render({ rocks: hz < 0.6, t });
+    if (mapOpen) MAP.frame(); else { wireShip(); G.render({ rocks: hz < 0.6, t }); }
   }
   // ----- marks over them, in CSS pixels -----
   F.clear();
@@ -2777,7 +2796,7 @@ function askDepart(go) {
 }
 // A new mission from Earth orbit: choose age and name again; settings and the catalogue stay
 function newMission() {
-  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, halo: S.halo, radio: S.radio, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
+  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, halo: S.halo, ui: S.ui, radio: S.radio, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
     hints: { ship: S.hints.ship, tap: S.hints.tap, peek: S.hints.peek, heavy: S.hints.heavy, photo: S.hints.photo, rare1: S.hints.rare1, planet: S.hints.planet },
     // the catalogue is kept from one mission to the next
     spec: S.spec, tc: S.tc, th: S.th, seen: S.seen };
@@ -3479,6 +3498,8 @@ function showPlayed() {
 }
 function renderSettings() {
   const sw = (id, on, dis) => { const b = $(id); b.setAttribute('aria-checked', on); b.textContent = on ? 'ON' : 'OFF'; b.disabled = !!dis; };
+  { const v = uiName() === 'vector'; $('swUi').textContent = v ? 'VECTOR' : 'PRINT';
+    $('uiNote').textContent = v ? 'Thin glowing lines, like the vector screens of early space flight and arcades. Tap for the printed look.' : 'The 1970s printed look: ink, paper and vermilion. Tap for glowing vector lines.'; }
   sw('swMusic', S.music); sw('swSfx', S.sound); sw('swVibe', S.vibe && canVibe, !canVibe); sw('swTunnel', S.tunnel !== false); sw('swHalo', S.halo !== false);
   { const b = $('swGfx'), lv = gfxLevel(); b.textContent = gfxAuto() ? 'AUTO' : GFX_NAMES[lv].toUpperCase(); $('gfxNote').textContent = (gfxAuto() ? 'Now: ' : '') + GFX_NAMES[lv] + ['. Fastest.', '. Shadows and light from the world ahead.', '. Plus surface detail and shading in the corners.', '. Plus glow from engines and lights.'][lv]; }
   $('vibeNote').textContent = canVibe ? 'Short pulses when you catch an asteroid, upgrade, depart or arrive.' : "This browser doesn't allow vibration (browsers on iPhone and iPad never do).";
@@ -3491,6 +3512,7 @@ $('swSfx').onclick = () => { S.sound = !S.sound; applySound(); renderSettings();
 $('swVibe').onclick = () => { S.vibe = !S.vibe; renderSettings(); buzz(30); save(); };
 $('swTunnel').onclick = () => { S.tunnel = S.tunnel === false; renderSettings(); sfx.tap(); save(); };
 $('swHalo').onclick = () => { S.halo = S.halo === false; renderSettings(); sfx.tap(); save(); };
+$('swUi').onclick = () => { S.ui = uiName() === 'vector' ? 'print' : 'vector'; applyUI(); renderSettings(); sfx.tap(); save(); };
 // auto, then cinematic down to simple, then auto again
 $('swGfx').onclick = () => { const o = ['auto', 3, 2, 1, 0], i = o.indexOf(S.gfx == null ? 'auto' : S.gfx); S.gfx = o[(i + 1) % o.length]; applyGfx(); renderSettings(); sfx.tap(); save(); };
 $('bRestart').onclick = () => { closeSheets(); askRestart(); sfx.tap(); };
@@ -3683,7 +3705,7 @@ function start(d) {
 }
 function boot(d) {
   $('away').hidden = true;
-  S = load(d); cloud.T0 = Math.max(cloud.T0, S.t || 0); calcBonus(); applyGfx();
+  S = load(d); cloud.T0 = Math.max(cloud.T0, S.t || 0); calcBonus(); applyGfx(); applyUI();
   radioLoad(S.radio); $('rVol').value = Math.round((S.radio.vol ?? 0.8) * 100);
   const returning = S.started && S.named;
   S.started = false;

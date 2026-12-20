@@ -42,6 +42,10 @@ const kelvin = k => { const t = k / 100; let r, g, b;
   else { r = 329.7 * Math.pow(t - 60, -0.1332); g = 288.12 * Math.pow(t - 60, -0.0755); b = 255; }
   return [r, g, b].map(x => Math.min(1, Math.max(0, x / 255))); };
 
+// the interface style recolours the chart's lines; empty: the print colours
+let PAL = {};
+export function setMapPal(p) { PAL = p || {}; }
+
 export function createMap3D(G, R) {
   const THREE = G.THREE;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -111,7 +115,7 @@ export function createMap3D(G, R) {
     const g = new THREE.Group();
     const date = st.date;
     const holo = view.style === 2;
-    const C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c, soft: 0xb9b0a0 };
+    const C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c, soft: 0xb9b0a0, ...PAL };
     // the Sun: its photosphere, spots and corona are painted by the main renderer, like every world
     const sun = ball(V(0, 0, 0), SUN_R, 'sol', 7.25);
     g.add(sun);
@@ -252,7 +256,7 @@ export function createMap3D(G, R) {
   const sPos = (g3, d) => { const k = srho(d) / Math.max(d, 1e-6); return V(g3[0] * d * k, g3[2] * d * k, -g3[1] * d * k); };
   function buildStars(st) {
     const g = new THREE.Group(), holo = view.style === 2;
-    const C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c };
+    const C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c, ...PAL };
     for (const r of [5, 10, 20, 40]) { g.add(ribbon(circle(V(0, 0, 0), srho(r), 160), lineMat(holo ? 0x9fd0ff : C.slate, 0.8, holo ? 0.45 : 0.4, 0.1, 0.18), true)); label(r + ' ly', V(srho(r) * 0.71, 0, srho(r) * 0.71), 'au'); }
     const B = brightStars(), list = [];
     const named = { 'Sirius': 1, 'Procyon': 1, 'Altair': 1, 'Vega': 1, 'Fomalhaut': 1, 'Arcturus': 1, 'Pollux': 1, '61 Cyg': 1 };
@@ -332,17 +336,17 @@ export function createMap3D(G, R) {
     // the Sun, in the Orion Spur, between the Perseus and Sagittarius arms
     const sun = V(26000 * K * Math.cos(2.62), 0.02, 26000 * K * Math.sin(2.62));
     g.add(points([{ p: [sun.x, sun.y, sun.z], c: [1, 0.9, 0.7], s: 18 }], 1, true));
-    g.add(ribbon(circle(sun, 0.55, 48), lineMat(0xe0592f, 1.6, 1), true));
+    g.add(ribbon(circle(sun, 0.55, 48), lineMat(PAL.verm || 0xe0592f, 1.6, 1), true));
     label('You are here', sun.clone().add(V(0, 0.7, 0)), 'here', '26,000 ly from the centre');
     label('Galactic centre', V(0, 1.2, 0), st.sel === 'sgra' ? 'sel' : st.visited.includes('sgra') ? 'vis' : 'un', 'Sagittarius A*, a black hole of 4 million Suns');
-    g.add(ribbon([sun, V(0, 0.05, 0)], lineMat(0xe0592f, 1.6, 0.9, 0.3, 0.2)));
+    g.add(ribbon([sun, V(0, 0.05, 0)], lineMat(PAL.verm || 0xe0592f, 1.6, 0.9, 0.3, 0.2)));
     // Andromeda, in its true direction from the Sun (galactic longitude 121°, latitude −22°), much nearer and
     // smaller than it really is: at this scale it would sit 960 units away and be twice the Milky Way's size
     const cdir = V(-sun.x, 0, -sun.z).normalize(), side = V(cdir.z, 0, -cdir.x), lA = 121.2 * D2R, bA = -21.6 * D2R;
     const dA = cdir.clone().multiplyScalar(Math.cos(bA) * Math.cos(lA)).add(side.clone().multiplyScalar(Math.cos(bA) * Math.sin(lA))).add(V(0, Math.sin(bA), 0)).normalize();
     const and = sun.clone().add(dA.clone().multiplyScalar(27));
     g.add(buildAndromeda(and, dA, rnd, gauss));
-    g.add(ribbon([sun, and], lineMat(0xb9b0a0, 1.2, 0.35, 0.25, 0.35)));
+    g.add(ribbon([sun, and], lineMat(PAL.soft || 0xb9b0a0, 1.2, 0.35, 0.25, 0.35)));
     label('Andromeda', and.clone().add(V(0, 6, 0)), st.sel === 'andromeda' ? 'sel' : st.visited.includes('andromeda') ? 'vis' : 'un', '2.5 million ly · drawn much nearer');
     const hereP = st.here === 'sgra' ? V(0, 0, 0) : st.here === 'andromeda' ? and.clone() : sun.clone();
     picks.push({ id: 'sgra', p: V(0, 0, 0), w: 1 }, { id: 'andromeda', p: and.clone(), w: 1 }, { id: '@here', p: hereP, w: 0 });

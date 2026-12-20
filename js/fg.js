@@ -2,7 +2,13 @@
 // on a full-resolution canvas that sits on top of the planets.
 import { rng } from './kit.js';
 
-export const INK = '#15110e', CREAM = '#f2e8d3', VERM = '#d9532b', DRED = '#8e2a1a', SLATE = '#7c8a9c', OCHRE = '#c9a24a', NAVY = '#33507a';
+export let INK = '#15110e', CREAM = '#f2e8d3', VERM = '#d9532b', DRED = '#8e2a1a', SLATE = '#7c8a9c', OCHRE = '#c9a24a', NAVY = '#33507a';
+// the interface style recolours the marks drawn over the view (brackets, tethers, labels); no palette: the print colours
+const PRINT = { INK, CREAM, VERM, DRED, SLATE, OCHRE, NAVY };
+export function setPal(p) {
+  const q = p ? { INK: p.ink, CREAM: p.cream, VERM: p.verm, DRED: p.dred, SLATE: p.slate, OCHRE: p.ochre, NAVY: p.navy } : PRINT;
+  ({ INK, CREAM, VERM, DRED, SLATE, OCHRE, NAVY } = q);
+}
 let cv = null, ctx = null, W = 1, H = 1, dpr = 1;
 
 export function initFG(c) { cv = c; ctx = c.getContext('2d'); }
