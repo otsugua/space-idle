@@ -1128,6 +1128,88 @@ uniform vec3 uAtm; uniform float uAtmStr; uniform float uAtmTh; uniform vec3 uHa
 uniform vec4 uOpt; // x: modo (0 normal,1 sem atmosfera,2 gigante) y: relevo z: aux w: escurecimento do limbo
 uniform vec4 uRing; // interior, exterior, tipo, detalhe
 uniform float uExpo; uniform float uFade; uniform float uAmb; uniform float uReal; uniform vec3 uLc; uniform float uTime;
+uniform vec3 uSeed;
+// ---- the Sun's activity: the active regions are the same sunspot groups its surface map was painted with ----
+void region(int i,out vec3 c,out vec3 e,out vec3 h){
+  h=hash3(vec3(float(i)*7.13,uSeed.y,3.7));
+  float lat=(h.x<0.5?1.:-1.)*(8.+h.y*24.), lon=h.z*360.;
+  c=normalize(vec3(cos(lat*D2R)*cos(lon*D2R),sin(lat*D2R),-cos(lat*D2R)*sin(lon*D2R)));
+  e=normalize(cross(vec3(0.,1.,0.),c));
+}
+// seconds since this region's last flare. Real flares come every few hours to days from one group; here every minute or two
+float flareT(vec3 h){ float P=50.+70.*fract(h.z*13.7+h.x*3.1); return mod(uTime+h.x*97.+h.z*31.,P); }
+// a flare's light: up in a second or two, fading over several (real ones: minutes to hours)
+float flareK(vec3 h){ if(h.y<0.2) return 0.; float t=flareT(h); return t<1.5?t/1.5:exp(-(t-1.5)/5.); }
+// distance from p to the segment ab, and where along it
+vec2 segD(vec2 p,vec2 a,vec2 b){ vec2 ab=b-a; float t=clamp(dot(p-a,ab)/max(dot(ab,ab),1e-8),0.,1.); return vec2(length(p-a-ab*t),t); }
+// loops of hot gas over the active regions (bright when a region flares), prominences of cooler gas held up
+// by magnetic fields at the limb, and the front of a mass ejection after the biggest flares
+vec3 activity(vec2 p,float r2){
+  vec3 em=vec3(0.); float onDisc=step(r2,1.); float pr=sqrt(r2);
+  float w=max(0.004,1.4/uR);
+  for(int i=0;i<9;i++){
+    vec3 c,e,h; region(i,c,e,h);
+    vec3 cv=c*uM, ev=e*uM;                       // into view space
+    if(cv.z<-0.5) continue;                      // well round the far side: nothing shows over the limb
+    // a coronal mass ejection: a bubble of gas thrown off after a big flare near the limb
+    float t=flareT(h);
+    if(h.y>0.55&&t<14.&&abs(cv.z)<0.45&&onDisc<0.5){
+      vec2 u=normalize(cv.xy); float v=t/14.;
+      // the bright leading edge of the bubble (its sides and back are too faint to see), and the core behind it
+      vec2 bc=u*(1.0+v*0.9); float br=0.05+v*0.5; vec2 q=p-bc; float lq=length(q);
+      float front=smoothstep(-0.1,0.75,dot(q/max(lq,1e-4),u));
+      float fz=0.6+0.4*snoise(vec3(q*14./(0.3+v),float(i)+t*0.1));
+      float rim=exp(-pow((lq-br)/(0.02+v*0.05),2.))*front*fz;
+      float core=exp(-pow(length(p-u*(1.0+v*0.55))/(0.03+v*0.12),2.))*0.6*fz;
+      em+=vec3(0.95,0.9,0.84)*(rim*0.5+core*0.35)*(1.-v)*(1.-v)*smoothstep(1.,1.05,pr);
+    }
+    float F=flareK(h), sz=(0.6+h.y*1.6)*D2R;
+    float reach=sz*4.+0.16;
+    if(length(p-cv.xy)>reach) continue;
+    if(onDisc>0.5&&(cv.z<0.||F<0.04)) continue;  // against the bright disc only a flaring arcade shows
+    for(int k=0;k<3;k++){
+      float L=sz*(1.6+float(k)*0.35), H=0.03+0.012*float(k)+0.03*h.y;
+      vec3 q0=normalize(cv-ev*L);
+      for(int s=1;s<=9;s++){
+        float th=float(s)/9.*PI;
+        vec3 q1=normalize(cv+ev*cos(th)*L)*(1.+H*sin(th));
+        vec2 sd=segD(p,q0.xy,q1.xy); float z=mix(q0.z,q1.z,sd.y);
+        float vis=onDisc>0.5?step(0.,z):1.;
+        float g=exp(-pow(sd.x/w,2.))*vis*smoothstep(0.,0.25,sin(th));   // fainter down at the footpoints
+        em+=g*(vec3(1.,0.72,0.42)*0.14*(1.-onDisc)+vec3(1.,0.9,0.72)*F*(0.9-0.25*float(k)));
+        q0=q1;
+      }
+    }
+  }
+  if(onDisc<0.5&&pr<1.25){
+    // six quiet prominences, arches of cooler gas at high latitudes, glowing red as in hydrogen-alpha photographs
+    for(int j=0;j<6;j++){
+      vec3 hh=hash3(vec3(float(j)*3.7+11.,uSeed.x,5.1));
+      float lat=(hh.x<0.5?1.:-1.)*(34.+hh.y*22.), lon=hh.z*360.;
+      vec3 c=normalize(vec3(cos(lat*D2R)*cos(lon*D2R),sin(lat*D2R),-cos(lat*D2R)*sin(lon*D2R)));
+      vec3 e=normalize(cross(vec3(0.,1.,0.),c)+vec3(0.,0.3,0.)*(hh.x-0.5));
+      vec3 cv=c*uM, ev=normalize(e*uM);
+      if(abs(cv.z)>0.55) continue;
+      float L=(6.+hh.y*7.)*D2R, H=0.07+0.08*hh.z;   // 50,000 to 100,000 km high
+      if(length(p-cv.xy)>L+H+0.08) continue;
+      float tex=0.5+0.5*snoise(vec3(p*70.,uTime*0.05+float(j)))*0.8+0.2*snoise(vec3(p*230.,float(j)));
+      for(int k=0;k<2;k++){                     // an arch and a lower one under it: a sheet of gas, seen edge-on
+        float Hk=H*(k==0?1.:0.55);
+        vec3 q0=normalize(cv-ev*L);
+        for(int s=1;s<=9;s++){
+          float th=float(s)/9.*PI;
+          float sag=1.+0.2*sin(th*3.+hh.x*6.+float(k));    // the top of a prominence is lumpy, not a clean arch
+          vec3 q1=normalize(cv+ev*cos(th)*L)*(1.+Hk*sin(th)*sag);
+          vec2 sd=segD(p,q0.xy,q1.xy);
+          float ww=w*(3.5+3.*sin(th));
+          em+=vec3(1.,0.26,0.3)*exp(-pow(sd.x/ww,2.))*1.1*tex;
+          q0=q1;
+        }
+      }
+    }
+  }
+  return em;
+}
 vec2 uvOf(vec3 b){ return vec2(atan(-b.z,b.x)/(2.*PI)+0.5, asin(clamp(b.y,-1.,1.))/PI+0.5); }
 float h1(float x){ return fract(sin(x*127.1)*43758.5453); }
 float vn(float x){ float i=floor(x); float f=fract(x); f=f*f*(3.-2.*f); return mix(h1(i),h1(i+1.),f); }
@@ -1185,13 +1267,34 @@ void main(){
       vec3 limb=1.-vec3(0.5,0.68,0.88)*(1.-pow(mu,0.7));
       float boil=0.94+0.06*sin(uTime*0.9+s.a*40.);                 // the granules come and go in minutes
       sc=s.rgb*vec3(1.,0.8,0.5)*limb*boil*0.98; sa=1.;
+      // faculae: bright patches round the active regions, easiest to see near the limb; and the flares themselves,
+      // two bright ribbons either side of the line between a group's spots, with a white flash at the peak
+      vec3 b=uM*n; float fac=0., fl=0.;
+      for(int i=0;i<9;i++){
+        vec3 c,e,h; region(i,c,e,h);
+        float sz=0.6+h.y*1.6, dd=acos(clamp(dot(b,c),-1.,1.))/D2R;
+        if(dd>sz*7.) continue;
+        fac+=exp(-pow(dd/(sz*3.2),2.))*(0.6+0.4*snoise(b*34.+float(i)));
+        float F=flareK(h); if(F<0.01) continue;
+        vec3 u=cross(c,e), d=b-c; float x=dot(d,e)/D2R, y=dot(d,u)/D2R;
+        float ns=snoise(b*70.+float(i)+uTime*0.2)*0.45;
+        float rib=exp(-pow((abs(y)-0.75*sz)/(0.22*sz)+ns,2.))*exp(-pow(x/(2.4*sz),4.));
+        fl+=F*(rib+exp(-(x*x+y*y)/(sz*sz*0.7))*0.7*F);
+      }
+      sc*=1.+fac*0.4*pow(1.-mu,1.5);
+      sc+=vec3(1.,0.96,0.88)*fl*1.5;
+      sc+=activity(p,r2);
     } else {
       float r=sqrt(r2), h=r-1.;
       float a=atan(p.y,p.x);
-      float st=0.55+0.45*vn(a*3.2+uOpt.y*7.)*vn(a*7.+2.)+0.35*pow(vn(a*11.+5.),3.);
+      float dr=uTime*0.004;                                           // the streamers shift slowly as the Sun turns
+      float st=0.55+0.45*vn(a*3.2+uOpt.y*7.+dr)*vn(a*7.+2.-dr)+0.35*pow(vn(a*11.+5.+dr*2.),3.);
       float cor=exp(-h*7.)*0.55+exp(-h*2.4)*0.22*st+exp(-h*0.9)*0.05*st;
-      float chrom=exp(-h*uR*0.35)*0.6;
-      sc=uAtm*cor+vec3(1.,0.42,0.32)*chrom*step(h,0.04);
+      // the chromosphere's edge is a fringe of spicules, jets of gas a few thousand km high
+      float spk=pow(vn(a*170.+uTime*0.12),2.)*0.65+0.35*vn(a*61.-uTime*0.07);
+      float chrom=exp(-h*uR/(2.2+6.*spk))*0.65;
+      sc=uAtm*cor+vec3(1.,0.42,0.32)*chrom*step(h,0.06);
+      sc+=activity(p,r2);
       sc*=1.-smoothstep(uAtmTh*0.7,uAtmTh,h);
     }
     gl_FragColor=vec4(sc*uExpo*uLc,sa)*uFade;

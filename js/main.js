@@ -2049,7 +2049,7 @@ function render() {
         R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
         const Lv = M3.mv(M3.tr(V), VIEW_L), vl = lightOf(view.id), sa = vl.au;
-        if (view.id === 'sol') { const r = view.R * view.zoom; R.drawSun(view.x, view.y, 1, r * 0.55, 0.42, [1, 0.86, 0.66]); }
+        if (view.id === 'sol') { const r = view.R * view.zoom; R.drawSun(view.x, view.y, 1, r * 0.5, 0.3, [1, 0.86, 0.66]); }
         else if (Lv[2] < -0.02 && !vl.none) {
           const k = cam.f / -Lv[2];
           R.drawSun(view.x + Lv[0] * k, view.y - Lv[1] * k, vl.disk * M, (26 + 70 / Math.sqrt(sa)) * uiScale(), clamp(1.25 / Math.sqrt(sa), 0.12, 1.5), vl.col);

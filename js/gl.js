@@ -453,7 +453,8 @@ export function createGL(canvas) {
     gl.uniform4f(pr.u.uRing, rg ? rg[0] : 0, rg ? rg[1] : 0, rg ? rg[2] : 0, Math.min(1, Math.max(0, (r - 60) / 500)));
     gl.uniform1f(pr.u.uReal, real);
     gl.uniform1f(pr.u.uExpo, o.expo || 1); gl.uniform1f(pr.u.uFade, o.fade == null ? 1 : o.fade); gl.uniform1f(pr.u.uAmb, o.amb || 0.012);
-    if (pr.u.uTime) gl.uniform1f(pr.u.uTime, performance.now() / 1000);
+    if (pr.u.uTime) gl.uniform1f(pr.u.uTime, performance.now() / 1000 + (self.__sunT || 0));
+    if (pr.u.uSeed) gl.uniform3fv(pr.u.uSeed, L.seed || [0, 0, 0]);
     gl.uniform3fv(pr.u.uLc, o.lc || [1, 1, 1]);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     return true;
