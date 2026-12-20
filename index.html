@@ -68,6 +68,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--verm);outline-o
 .badge.dot{top:-5px;right:-5px;min-width:12px;width:12px;height:12px;padding:0}
 #bHud{order:-1}
 #bShot{order:-2}
+/* the cockpit: a labelled button, lit while you sit inside */
+#bCk{order:-3;width:auto;padding:0 13px 0 11px;grid-auto-flow:column;gap:8px;font:700 11px var(--fh);letter-spacing:calc(.2em * var(--lsk));text-transform:uppercase}
+#bCk svg{width:20px;height:20px}
+#bCk[aria-pressed="true"]{background:var(--cream);color:var(--ink)}
+body.noeye #bCk,body:has(#sheetMap:not([hidden])) #bCk{display:none}
 #shotFx{position:fixed;inset:0;background:var(--cream);opacity:0;pointer-events:none;z-index:60;transition:opacity .45s ease-out}
 #shotFx.on{opacity:.55;transition:none}
 #menu{position:absolute;right:var(--gr);top:calc(var(--gt) + 54px);width:236px;background:rgba(var(--ink-rgb),.96);border:1.5px solid var(--cream);padding:6px 0 0;z-index:6;animation:inD .2s ease-out}
@@ -394,13 +399,6 @@ body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opac
 .launch{display:flex;gap:16px;align-items:center;margin-top:auto;padding-top:16px}
 .launch svg{flex:none}
 #g3{pointer-events:none}
-.ships{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
-.ships button{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 8px;padding:6px 6px 8px;border:1.5px solid var(--ink);text-align:left;color:var(--ink);min-height:44px}
-.ships img{grid-column:1/-1;display:block;width:100%;aspect-ratio:1.8;background:var(--ink);object-fit:cover}
-.ships b{font:700 13px var(--fh);letter-spacing:calc(.22em * var(--lsk));text-transform:uppercase;margin-top:6px}
-.ships span{grid-column:1/-1;font:400 11px var(--fm);opacity:.75}
-.ships button[aria-checked=true]{background:var(--ink);color:var(--cream);box-shadow:inset 0 0 0 2px var(--verm)}
-.ships button[aria-checked=true] b{color:var(--verm)}
 #setup.shiponly .s-more{display:none}
 .launch .lcol{flex:1;display:grid;gap:10px}
 .launch .note{color:rgba(var(--ink-rgb),.75);margin:0;font-size:12px}
@@ -625,6 +623,7 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
   #rareCv{width:88px;height:88px}
   #rare{bottom:0;top:auto;max-height:88%}
 }
+@media (max-width:560px){#bCk span{display:none}#bCk{padding:0;width:44px}}
 @media (max-width:560px){
   #tr{gap:8px}
   /* three buttons in the corner: the title keeps the left, the metal counter goes just below them */
@@ -886,6 +885,7 @@ body:has(.card:not([hidden])) #storm{visibility:hidden}
     <header id="top"><p id="place"><i aria-hidden="true">●</i><span id="placeN">Earth</span></p></header>
   <div id="ctr" aria-label="Metal"><b id="cMetal">0 t</b><span id="cRate"></span><em id="cBoost" hidden></em></div>
   <div id="tr">
+    <button id="bCk" class="icon ck" aria-pressed="false" aria-label="Look from the cockpit" title="Cockpit view (C)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 14h17"/><path d="M3.8 14C5 9.4 8 6.8 12 6.8c2.7 0 4.7 1.4 6 3.6"/><circle cx="10.2" cy="11.2" r="1.9"/></svg><span>Cockpit</span></button>
     <button id="bShot" class="icon shot" aria-label="Save this view as a picture" title="Save this view as a picture (P)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 6.5h3.2l1.5-2.2h5.6l1.5 2.2h3.2v9.2h-15z"/><circle cx="10" cy="11" r="3.1"/></svg></button>
     <button id="bMenu" class="icon" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 8h10M3 11h10"/></svg><span id="badge2" class="badge dot" hidden></span></button>
     <button id="bHud" class="icon hud" aria-label="Hide the interface" title="Hide the interface (H)" aria-pressed="false"><svg class="on" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/></svg><svg class="off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.6 10s3-5.6 8.4-5.6 8.4 5.6 8.4 5.6-3 5.6-8.4 5.6S1.6 10 1.6 10z"/><circle cx="10" cy="10" r="2.5"/><path d="M3 17 17 3"/></svg></button>
@@ -1057,14 +1057,11 @@ body:has(.card:not([hidden])) #storm{visibility:hidden}
   <p class="k">Pre-flight · mission 01</p>
   <h2 class="ct" id="setupT">New mission</h2>
   <div class="crule"></div>
-  <p class="sec"><em>01</em>Choose your ship</p>
-  <div class="ships" id="shipPick" role="radiogroup" aria-label="Ship"></div>
-  <p class="fc" id="shipNote"></p>
   <div class="s-more">
-  <p class="sec"><em>02</em>Name your ship</p>
+  <p class="sec"><em>01</em>Name your Lark</p>
   <label class="field"><input id="nameIn" maxlength="14" autocomplete="off" spellcheck="false" aria-label="Ship name" value="KESTREL"><small id="nameLen">7 / 14</small></label>
   <div class="chips" id="nameChips"></div>
-  <p class="sec"><em>03</em>Your age at launch</p>
+  <p class="sec"><em>02</em>Your age at launch</p>
   <div class="agebox"><div class="age" id="ageNum">32</div><div class="ageside"><b>YEARS OLD</b><span id="ageBorn"></span></div></div>
   <input id="ageIn" type="range" min="21" max="70" step="1" value="32" aria-label="Your age at launch">
   <div class="ticks"><span>21</span><span>30</span><span>40</span><span>50</span><span>60</span><span>70</span></div>

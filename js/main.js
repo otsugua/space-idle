@@ -5,7 +5,13 @@ import { FAMILIES, SPECIMENS, TIERS, BONUS, REG_NAMES, SPEC_INK, inRegion, drawS
 import { plan, playSeconds, sysOf, helioA, dryMass, deltaVMax } from './orbits.js';
 import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
 import * as F from './fg.js';
-import { create3D, MODELS, MODEL_IDS } from './w3d.js';
+import { create3D, MODELS } from './w3d.js';
+// the Lark: its hull, the parts that change with each system's level, the modules in its sockets, the cockpit and the pilot
+import { STAGES, stageOf } from './ships.js';
+import './ships2.js';
+import './parts2.js';
+import './crew.js';
+import './cabin.js';
 import { createMap3D, setMapPal } from './map3d.js';
 import { audioInit, setMusic, setSfx, setMood, setScene, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
@@ -481,6 +487,7 @@ function noseAt() {
   return { x: c[0] + f * d[0] / -d[2], y: c[1] - f * d[1] / -d[2] };
 }
 const CV = { pos: [0, 0, 25], rows: Q0, f: 1, cx: 0, cy: 0, rel: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] };
+let lookNow = 0;
 function viewAt(az, el, dist, cx, cy, T = shipT()) {
   const rows = camBasis(az, el), z = rows[2];
   return { pos: [T[0] + z[0] * dist, T[1] + z[1] * dist, T[2] + z[2] * dist], rows, f: focal(), cx, cy };
@@ -495,6 +502,22 @@ function project(v, p) {
 const proj = p => project(CV, p);
 // the direction in the world under a point on the screen
 function rayDir(x, y, v = CV) { const r = v.rows, a = (x - v.cx) / v.f, b = -(y - v.cy) / v.f; return vnorm([0, 1, 2].map(i => r[0][i] * a + r[1][i] * b - r[2][i])); }
+// ---------- the cockpit: the pilot's eyes. Drag to turn your head, pinch to zoom, double tap to look ahead again ----------
+// p goes from 0 (outside) to 1 (in the seat); yaw turns the head to the left, pitch up
+const ck = { on: false, p: 0, yaw: 0, pitch: 0, tyaw: 0, tpitch: 0, zoom: 1, tzoom: 1 };
+const CK_YAW = 2.6, CK_UP = 1.25, CK_DOWN = -0.95;
+const ckReady = () => !!(ship && ship.eye);
+// the same field of view as the cockpit pictures on the iPad (about 100° across), scaled by the screen's area
+const ckFocal = () => 470 * Math.sqrt((W * H) / (1158 * 756));
+function setCockpit(on) {
+  on = !!on && ckReady();
+  if (on === ck.on) return;
+  ck.on = on;
+  if (on) { ck.yaw = ck.tyaw = 0; ck.pitch = ck.tpitch = 0; ck.zoom = ck.tzoom = 1; }
+  const b = $('bCk'); if (b) { b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', on ? 'Back outside the ship' : 'Look from the cockpit'); b.title = (on ? 'Back outside' : 'Cockpit view') + ' (C)'; }
+  document.body.classList.toggle('inck', on);
+  lastAct = t; sfx.tap();
+}
 function camStep(dt) {
   cam3.idle += dt;
   const k = 1 - Math.exp(-dt * 2.4);
@@ -503,11 +526,25 @@ function camStep(dt) {
   const az = cam3.az + wrapPi(hAz() + hang.daz - cam3.az) * e, el = lerp(cam3.el, hEl() + hang.del, e), dist = lerp(d0() * cam3.dk, hang.dist * hang.dk, e);
   const T = shipT(); if (fx.shake > 0) for (let i = 0; i < 3; i++) T[i] += (rnd() - 0.5) * fx.shake * 0.3;
   Object.assign(CV, viewAt(az, el, dist, lerp(c[0], hang.pc[0], e), lerp(c[1], hang.pc[1], e), T));
+  // into the cockpit: over the canopy and down into the seat; the head turns as you drag
+  if (ck.on && !ckReady()) ck.on = false;
+  ck.p = clamp(ck.p + (ck.on ? 1 : -1) * dt / 1.1, 0, 1);
+  const kk = 1 - Math.exp(-dt * 10);
+  ck.yaw += (ck.tyaw - ck.yaw) * kk; ck.pitch += (ck.tpitch - ck.pitch) * kk; ck.zoom += (ck.tzoom - ck.zoom) * kk;
+  if (ck.p > 0 && ckReady()) {
+    const E = ck.p * ck.p * (3 - 2 * ck.p), by = bobY();
+    const P2 = [ship.eye[0], ship.eye[1] + by, ship.eye[2]], P1 = [P2[0] - 3.2, P2[1] + 2.2, P2[2]], P0 = CV.pos, u = 1 - E;
+    CV.pos = [0, 1, 2].map(i => u * u * P0[i] + 2 * u * E * P1[i] + E * E * P2[i]);
+    const azI = -Math.PI / 2 + ck.yaw, elI = -ck.pitch;
+    CV.rows = camBasis(az + wrapPi(azI - az) * E, lerp(el, elI, E));
+    CV.f = lerp(CV.f, ckFocal() * ck.zoom, E); CV.cx = lerp(CV.cx, W / 2, E); CV.cy = lerp(CV.cy, H / 2, E);
+  }
   CV.rel = M3.mul(CV.rows, M3.tr(Q0));
 }
 // the camera has no home: it stays where you leave it. A new mission starts at the first angle; R or a double tap
 // only bring the zoom back
 function recentre(now, full) {
+  if (ck.on) { ck.tyaw = 0; ck.tpitch = 0; ck.tzoom = 1; if (now) { ck.yaw = ck.pitch = 0; ck.zoom = 1; } if (!full) return; }
   if (full) { cam3.taz = cam3.az + wrapPi(AZ0 - cam3.az); cam3.tel = EL0; }
   cam3.tdk = DK0;
   if (now) { cam3.az = cam3.taz; cam3.el = cam3.tel; cam3.dk = DK0; }
@@ -515,12 +552,18 @@ function recentre(now, full) {
 function orbitBy(dx, dy) {
   lastAct = t;
   const k = 0.0065; cam3.idle = 0;
+  if (ck.on && !hang.open) {
+    const a = 1 / Math.max(1, CV.f);
+    ck.yaw = ck.tyaw = clamp(ck.tyaw + dx * a, -CK_YAW, CK_YAW); ck.pitch = ck.tpitch = clamp(ck.tpitch + dy * a, CK_DOWN, CK_UP);
+    return;
+  }
   if (hang.open) { hang.daz -= dx * k; hang.del = clamp(hang.del + dy * k, -1.2 - hEl(), 1.25 - hEl()); return; }
   cam3.az -= dx * k; cam3.taz = cam3.az;
   cam3.el = cam3.tel = clamp(cam3.el + dy * k, -1.2, 1.25);
 }
 function zoomCam(f) {
   cam3.idle = 0;
+  if (ck.on && !hang.open) { ck.tzoom = clamp(ck.tzoom / f, 0.75, 2.6); return; }
   if (hang.open) { hang.dk = clamp(hang.dk * f, 0.5, 2.5); return; }
   const lo = ship ? (ship.rad + 3) / d0() : 0.4;
   cam3.dk = cam3.tdk = clamp(cam3.dk * f, lo, DK0);
@@ -782,6 +825,7 @@ function anchorW(k) {
 }
 // the ship's outline on screen, from the corners of its box
 function shipRect(v = CV, withMods) {
+  if (v === CV && ck.p > 0.5) return [W * 0.38, H * 0.56, W * 0.62, H * 0.8];
   if (!ship) return [0, 0, 0, 0];
   const mb = withMods && G && G.modBox ? G.modBox() : null;
   const a = mb ? ship.box[0].map((q, i) => Math.min(q, mb[0][i])) : ship.box[0], b = mb ? ship.box[1].map((q, i) => Math.max(q, mb[1][i])) : ship.box[1];
@@ -792,12 +836,20 @@ function shipRect(v = CV, withMods) {
   }
   return x0 > x1 ? [0, 0, 0, 0] : [x0, y0, x1, y1];
 }
+// the one ship, the Lark. Its parts change only when a system reaches a new stage, so the build is keyed on the
+// first level of each system's stage, not the level itself
+const SHIP_ID = 'lark';
+function shipModel() {
+  const q = k => STAGES[k][stageOf(k, S.lv[k] || 1)][0];
+  return SHIP_ID + '@e' + q('eng') + 't' + q('tank') + 's' + q('shield') + 'g' + q('grab');
+}
 function applyShip(force) {
   if (!G) return;
-  ship = G.setShip(S.model || 'wren', S.ship || 'KESTREL', pad2(S.mission || 1), force);
-  syncMods();
+  if (G.setMods) G.setMods(S.mods || {}, true);   // the counts only: the build below puts the modules in
+  ship = G.setShip(shipModel(), S.ship || 'KESTREL', pad2(S.mission || 1), force);
+  document.body.classList.toggle('noeye', !ckReady());
 }
-function syncMods() { if (G && G.setMods) G.setMods(S.mods || {}); }
+function syncMods() { if (G && G.setMods) { G.setMods(S.mods || {}); if (G.info) ship = G.info; } }
 
 // ---------- capture ----------
 const grabLv = () => UPG.grab.lv[S.lv.grab - 1];
@@ -883,7 +935,8 @@ function fireAt(o) {
 }
 // a tap on empty space: the harpoon flies towards that point, out to its full reach
 function fireRay(x, y) {
-  const tip = nextTip(), from = tipW(tip), pt = vadd(CV.pos, vsc(rayDir(x, y), vlen(vsub(shipT(), CV.pos)) * 1.3));
+  // from the cockpit the eyes are a metre from the gun, so aim at a point out at the harpoon's reach, where the pilot looks
+  const tip = nextTip(), from = tipW(tip), reach = ck.p > 0.5 ? range() * 0.8 : vlen(vsub(shipT(), CV.pos)) * 1.3, pt = vadd(CV.pos, vsc(rayDir(x, y), reach));
   const d = vsub(pt, from), l = vlen(d) || 1;
   tethers.push({ auto: false, phase: 'shoot', tip, u: vsc(d, 1 / l), len: 0, max: range(), rock: null, k: 0 });
   aims.push({ p: pt, t: 0 });
@@ -1035,6 +1088,7 @@ function drawRadiant(a) {
 // turn the camera so that a point (or a direction) comes into view beside the ship
 function lookToward(p, dir) {
   const T = shipT(), u = dir || vnorm(vsub(p, T));
+  if (ck.on) { ck.tyaw = clamp(Math.atan2(-u[2], u[0]), -CK_YAW, CK_YAW); ck.tpitch = clamp(Math.asin(clamp(u[1], -1, 1)), CK_DOWN, CK_UP); return; }
   const z = vnorm([-u[0], -u[1] + 0.35, -u[2]]);
   const az = Math.atan2(z[0], z[2]) + 0.3, el = clamp(Math.asin(clamp(z[1], -1, 1)), -1.1, 1.1);
   cam3.taz = cam3.az + wrapPi(az - cam3.az); cam3.tel = el; cam3.idle = 0;
@@ -1731,7 +1785,8 @@ function reproj(x, y) {
 }
 function shownPoses() {
   const out = [], V = M3.tr(CV.rel);
-  for (const p of poses()) { const s = reproj(p.x, p.y); if (s) out.push({ ...p, x: s[0], y: s[1], V }); }
+  const k = CV.f / focal();
+  for (const p of poses()) { const s = reproj(p.x, p.y); if (s) out.push({ ...p, x: s[0], y: s[1], R: p.R * k, V }); }
   return out;
 }
 let SPOT = '700 10px "Space Mono", monospace';
@@ -2158,6 +2213,9 @@ function render() {
   }
   for (const o of rocks) { const s = proj(o.p); o.x = s[0]; o.y = s[1]; o.z = s[2]; o.r = s[2] > 0 ? o.rad * o.scale * CV.f / s[2] : 0; }
   if (G && ship) {
+    const inside = ck.p > 0.92 ? 3 : 2;
+    if (inside !== lookNow) { lookNow = inside; G.setLook(inside, inside === 3 ? { aok: 0.08 } : { aok: 0.3 }); }
+    G.setNear(ck.p > 0 ? 0.02 : 0.3, ck.p > 0 ? 3000 : 6000);
     G.setCam(CV.pos, CV.rows, CV.f, CV.cx, CV.cy);
     // the Sun sits a little ahead of the ship in the usual view; the key light is swung toward the camera so
     // the side you see first is lit, and fixed in the world, so circling round shows the night side
@@ -2167,7 +2225,7 @@ function render() {
       const bc = BODY_COLOR[S.trip ? S.trip.to : S.loc] || [0.6, 0.6, 0.6], mx = Math.max(...bc);
       G.setLight(M3.mv(M3.tr(Q0), Lk), [1, -0.12, 0.1], bc.map(x => 0.5 + 0.5 * x / mx), S.trip ? 0.3 * tripP() : 1.7);
     } else G.setLight(M3.mv(M3.tr(Q0), Lk), M3.mv(M3.tr(Q0), norm([0.25, -1, 0.35])), [0.8, 0.72, 0.6], S.trip ? 0.12 : 0.35);
-    const sh = G.ship(); sh.position.y = bobY(); sh.rotation.x = Math.sin(t * 0.37) * 0.012;
+    const sh = G.ship(); sh.position.y = bobY(); sh.rotation.x = Math.sin(t * 0.37) * 0.012 * (1 - ck.p);
     G.setBurn(clamp(burn, 0, 1), ek);
     if (ship.starSprite) ship.starSprite.visible = !!bon.star;
     for (const o of rocks) if (o.mesh) {
@@ -2236,12 +2294,16 @@ function render() {
   }
   if (ship && hz <= 0) {
     for (const q of tethers) {
-      const tp = tetherPt(q.tip);
-      let end, sag;
-      if (q.phase === 'shoot' && q.auto) { end = proj(q.hp); sag = 8; }
-      else if (q.phase === 'shoot' || q.phase === 'miss') { end = proj(vadd(tipW(q.tip), vsc(q.u, q.len))); sag = q.phase === 'miss' ? 4 : 8; }
-      else { end = [q.rock.x, q.rock.y, q.rock.z]; sag = q.phase === 'reel' ? (q.heavy ? 1 - q.ten * 6 : 2) : 1; }
-      if (!(end[2] > 0.3) || !(tp[0] === tp[0])) continue;
+      // the line in the world, from the harpoon gun to its far end; seen from the cockpit the gun is under the pilot's
+      // feet, so the line is cut where it passes a metre in front of the eyes, and comes up from below the panel
+      const A = tipW(q.tip); let Bw, sag;
+      if (q.phase === 'shoot' && q.auto) { Bw = q.hp; sag = 8; }
+      else if (q.phase === 'shoot' || q.phase === 'miss') { Bw = vadd(A, vsc(q.u, q.len)); sag = q.phase === 'miss' ? 4 : 8; }
+      else { Bw = q.rock.p; sag = q.phase === 'reel' ? (q.heavy ? 1 - q.ten * 6 : 2) : 1; }
+      const end = proj(Bw); if (!(end[2] > 0.3)) continue;
+      let tp = proj(A); const NEAR = ck.p > 0 ? 1 : 0.3;
+      if (!(tp[2] > NEAR)) { const za = tp[2], zb = end[2], k = (NEAR - za) / ((zb - za) || 1e-6); tp = proj(vadd(A, vsc(vsub(Bw, A), Math.min(1, Math.max(0, k))))); }
+      if (!(tp[0] === tp[0])) continue;
       F.drawTether(tp[0], tp[1], end[0], end[1], q.auto, sag);
       if (q.coreRock) F.sparkle(end[0], end[1], 7 * uiScale(), F.OCHRE);
     }
@@ -2671,6 +2733,7 @@ function openHangar() {
   closeSheets(); hint('');
   S.hints.ship = 1;
   if (!canBuy(hang.sel)) hang.sel = SYSTEMS.find(canBuy) || hang.sel;
+  if (ck.on) setCockpit(false);
   hang.open = true; hang.daz = 0; hang.del = 0; hang.dk = 1;
   document.body.classList.add('hangar');
   $('hangar').hidden = false;
@@ -2797,7 +2860,7 @@ function renderHangar(full) {
   // everything on board, beside the prices
   setHTML($('hRes'), [['metal', 'Metal', fT(S.res.metal)], ['prop', 'Propellant', nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' / ' + nf(cap, 0) + ' t'], ['ice', 'Ice', fT(S.res.ice)], ['rare', 'Rare metals', fKg(S.res.rare)]]
     .map(([k, l, v]) => `<span class="hr ${k}" title="${l}">${gly(k)}<span><i>${l}</i><b>${v}</b></span></span>`).join(''));
-  $('hName').textContent = S.ship; $('hKick').textContent = MODELS[S.model || 'wren'].name + ' · ' + MODELS[S.model || 'wren'].kind;
+  $('hName').textContent = S.ship; $('hKick').textContent = MODELS[SHIP_ID].name + ' · ' + MODELS[SHIP_ID].kind;
   const tab = hang.tab;
   $('tMods').setAttribute('aria-selected', tab === 'mods'); $('tSys').setAttribute('aria-selected', tab === 'sys');
   $('hMods').hidden = tab !== 'mods'; $('hSysW').hidden = tab !== 'sys';
@@ -2856,6 +2919,7 @@ function buy(k) {
   S.res.metal -= c.metal; S.res.rare -= c.rare; S.res.ice -= c.ice;
   S.lv[k]++;
   play('upgrade'); toast(UPG[k].name + ' · ' + nxt.n);
+  applyShip();
   save(); updateHUD(true);
 }
 
@@ -2967,6 +3031,7 @@ function newMission() {
 }
 // clears what is flying about this journey: before a new mission, or a newer save from your account
 function resetRun() {
+  setCockpit(false); ck.p = 0;
   comet = null; boostT = 0; cometNext = COMET_GAP();
   $('confirm').hidden = true; $('card').hidden = true; delete $('card').dataset.end;
   if (!$('viewer').hidden) closeViewer(); if (!$('cat').hidden) closeCat();
@@ -3010,22 +3075,9 @@ function patchSVG(name, mission) {
     <text fill="#15110e" style="font:700 ${fs}px Jost,sans-serif;letter-spacing:1.6px"><textPath href="#ptA" startOffset="50%" text-anchor="middle">${esc(name || 'KESTREL')}</textPath></text>
     <text fill="#15110e" style="font:700 7px 'Space Mono',monospace;letter-spacing:1px"><textPath href="#ptB" startOffset="50%" text-anchor="middle">MISSION ${pad2(mission)} · ${YEAR}</textPath></text></svg>`;
 }
-let pending = { age: 32, name: 'KESTREL', model: 'wren' }, thumbKey = '', thumbURL = {}, thumbT = 0;
-function renderShips() {
-  const h = MODEL_IDS.map(id => { const m = MODELS[id]; return `<button role="radio" data-m="${id}" aria-checked="${id === pending.model}" aria-label="${m.name}, ${m.kind}, ${nf(m.len, 1)} metres"><img alt="" src="${thumbURL[id] || ''}"><b>${m.name}</b><span>${m.kind} · ${nf(m.len, 1)} m</span></button>`; }).join('');
-  if (setHTML($('shipPick'), h)) $('shipPick').querySelectorAll('button').forEach(b => b.onclick = () => { pending.model = b.dataset.m; sfx.tap(); renderSetup(); });
-  $('shipNote').innerHTML = esc(MODELS[pending.model].line) + ' <b>Looks only:</b> engines, tank, shields and tethers come from the hangar, the same on every ship.';
-}
-// little pictures of the four ships, with your name on them
-function makeThumbs() {
-  if (!G) return;
-  const key = (pending.name || 'KESTREL') + '|' + (S.mission || 1);
-  if (key === thumbKey) return;
-  try { thumbURL = G.thumbs(pending.name || 'KESTREL', pad2(S.mission || 1)); thumbKey = key; } catch (e) { console.error(e); }
-  $('shipPick')._h = null; renderShips();
-}
-// the ship behind the card changes as you choose
-function previewShip() { if (!G) return; ship = G.setShip(pending.model, pending.name || 'KESTREL', pad2(S.mission || 1)); }
+let pending = { age: 32, name: 'KESTREL', model: SHIP_ID }, thumbT = 0;
+// the ship behind the card, with the name you type on its hull
+function previewShip() { if (!G) return; ship = G.setShip(SHIP_ID, pending.name || 'KESTREL', pad2(S.mission || 1)); }
 function renderSetup() {
   const a = pending.age, n = pending.name;
   $('ageNum').textContent = a; $('ageIn').value = a;
@@ -3045,18 +3097,16 @@ function renderSetup() {
   const only = $('setup').classList.contains('shiponly');
   $('setup').querySelector('.k').textContent = only ? 'Mission ' + pad2(S.mission || 1) + ' · new ships in the hangar' : 'Pre-flight · mission ' + pad2(S.mission || 1);
   $('setupT').textContent = only ? 'Your ship' : 'New mission';
-  renderShips();
-  if (G && ship && ship.model !== pending.model) previewShip();
 }
-function nameChanged() { clearTimeout(thumbT); thumbT = setTimeout(() => { previewShip(); makeThumbs(); }, 450); }
+function nameChanged() { clearTimeout(thumbT); thumbT = setTimeout(previewShip, 450); }
 function showSetup(shipOnly) {
-  pending = { age: S.age || 32, name: S.ship || 'KESTREL', model: S.model || 'wren' };
+  pending = { age: S.age || 32, name: S.ship || 'KESTREL', model: SHIP_ID };
   $('intro').hidden = true;
   $('setup').classList.toggle('shiponly', !!shipOnly);
   $('bLaunch').textContent = shipOnly ? 'Continue' : 'Launch';
   $('setup').hidden = false; $('setup').scrollTop = 0;
   renderSetup(); previewShip();
-  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => { thumbKey = ''; makeThumbs(); });
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(previewShip);
 }
 $('ageIn').oninput = e => { pending.age = +e.target.value; renderSetup(); };
 $('ageIn').onchange = () => sfx.tap();
@@ -3065,7 +3115,7 @@ $('nameIn').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('bLaunch').onclick = () => {
   const only = $('setup').classList.contains('shiponly');
   clearTimeout(thumbT);
-  S.model = pending.model;
+  S.model = SHIP_ID;
   if (!only) {
     S.age = pending.age; S.ship = (pending.name || 'KESTREL').trim() || 'KESTREL';
     S.named = true; S.born = Date.now(); S.t = Date.now();
@@ -3238,7 +3288,7 @@ function skyNow() {
   return S.skyOff - skyTurn.d * (1 - ease(Math.max(0, k)));
 }
 // the sky turns with the 3D camera: rel is how far it has turned from where it starts
-const mainCam = () => ({ C: M3.mul(CV.rel, camRot(P0, 0)), lon: 2 * Math.PI * (skyNow() - 0.25), M: skyMat(), f: focal(), x: CV.cx, y: CV.cy });
+const mainCam = () => ({ C: M3.mul(CV.rel, camRot(P0, 0)), lon: 2 * Math.PI * (skyNow() - 0.25), M: skyMat(), f: CV.f, x: CV.cx, y: CV.cy });
 
 // ---------- the move between the game and the viewer (k: 0 = game, 1 = viewer) ----------
 const vt = { k: 0, dir: 0, y0: 0, p0: P0, z0: 1, a0: null };
@@ -3471,6 +3521,8 @@ function setHud(off) {
   sfx.tap();
 }
 $('bHud').onclick = e => { e.stopPropagation(); setHud(!hudOff); };
+$('bCk').onclick = e => { e.stopPropagation(); menu(false); setCockpit(!ck.on); };
+addEventListener('keydown', e => { if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !(e.target.closest && e.target.closest('input,textarea')) && S.started && $('setup').hidden && !hang.open && !modal()) setCockpit(!ck.on); });
 $('vHud').onclick = e => { e.stopPropagation(); setHud(!hudOff); };
 addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && !e.metaKey && !e.ctrlKey && !(e.target.closest && e.target.closest('input,textarea')) && !$('ui').classList.contains('off') && $('setup').hidden) setHud(!hudOff); });
 $('cView').onclick = () => { $('card').hidden = true; openViewer(S.loc); };
@@ -3850,8 +3902,6 @@ function introProgress() {
 $('iGo').onclick = () => {
   applySound(); sfx.tap();
   if (!S.named) { $('intro').classList.add('out'); setTimeout(() => showSetup(false), 350); return; }
-  // a mission begun before the new ships: choose one, once
-  if (!S.model) { $('intro').classList.add('out'); setTimeout(() => showSetup(true), 350); return; }
   go(false);
 };
 function go(launch) {
@@ -3872,6 +3922,7 @@ function start(d) {
 function boot(d) {
   $('away').hidden = true;
   S = load(d); cloud.T0 = Math.max(cloud.T0, S.t || 0); calcBonus(); applyGfx(); applyUI();
+  if (S.named) S.model = SHIP_ID;   // the Wren, Petrel, Skua and Tern were retired: everyone flies the Lark
   radioLoad(S.radio); $('rVol').value = Math.round((S.radio.vol ?? 0.8) * 100);
   const returning = S.started && S.named;
   S.started = false;

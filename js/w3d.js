@@ -354,7 +354,7 @@ function detail(m, f, bump, alb, panel) {
     normal=normalize(normal-uDet.y*normalize(normalMatrix*g)*length(g)*0.2); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
   { float n0=dfb(vOP*uDet.x*0.6), n1=dn(vOP*uDet.x*4.);
-    diffuseColor.rgb*=1.-uDet.z*(0.55-n0)*1.3; diffuseColor.rgb*=1.-uDet.z*0.35*step(0.82,n1);
+    diffuseColor.rgb*=1.-uDet.z*(0.55-n0)*1.3; if(uDet.y>0.) diffuseColor.rgb*=1.-uDet.z*0.35*step(0.82,n1);
     if(uDet.w>0.){ vec3 gq=abs(fract(vOP*uDet.w)-0.5); float seam=min(min(gq.x,gq.y),gq.z); diffuseColor.rgb*=0.72+0.28*smoothstep(0.0,0.035,seam);
       diffuseColor.rgb*=0.9+0.2*dh(floor(vOP*uDet.w)); } }`);
   };
@@ -371,7 +371,7 @@ export function create3D(canvas) {
   renderer.autoClear = false;
   renderer.setClearColor(0x000000, 0);
   const scene = new THREE.Scene();
-  const cam = new THREE.PerspectiveCamera(60, 1, 0.3, 6000);
+  const cam = new THREE.PerspectiveCamera(60, 1, 0.3, 6000), NEAR = [0.3, 6000];
   cam.matrixAutoUpdate = false;
   const sun = new THREE.DirectionalLight(0xfff4e6, 2.6), fill = new THREE.DirectionalLight(0xc8b08a, 0), amb = new THREE.AmbientLight(0x8090b0, 0.14);
   scene.add(sun, sun.target, fill, fill.target, amb);
@@ -385,11 +385,57 @@ export function create3D(canvas) {
   { const c = sun.shadow.camera; c.left = c.bottom = -46; c.right = c.top = 46; c.near = 10; c.far = 400; c.updateProjectionMatrix(); }
   const hemi = new THREE.HemisphereLight(0x7f95c8, 0x2a1c14, 0); scene.add(hemi);
   const rims = [];
+  let LOOK = 1;
+  let hemiI = 0; // the planet's light and the ship's own bounce, kept when the look is set again
+  const L2 = { sun: 3.1, cam: 0.04, fill: 0.22, hemi: 0.42, bounce: 0.5, env: 0.8, rim: 0.1, glowT: 0.86, con: 1 };
   function lightsFor() {
     const on = GFX >= 1;
     renderer.shadowMap.enabled = on; sun.castShadow = on;
     amb.intensity = on ? 0.12 : 0.45; camFill.intensity = on ? 0.22 : 0.6; sun.intensity = on ? 3.2 : 2.6; hemi.intensity = on ? 0.5 : 0;
     for (const r of rims) r.u.value.copy(r.c).multiplyScalar(r.k * (on ? 0.45 : 1));
+    if (LOOK === 2) { amb.intensity = 0; hemi.intensity = hemiI; camFill.intensity = L2.cam; sun.intensity = L2.sun; for (const r of rims) r.u.value.copy(r.c).multiplyScalar(r.k * L2.rim); }
+    // the floodlight sits inside the hull: with the photographic looks it would light the cockpit through the walls
+    work.intensity = LOOK === 1 ? 700 : 0;
+    scene.environment = LOOK === 2 ? envTex : null; scene.environmentIntensity = L2.env;
+  }
+  // look 2: an environment of the dark sky, the glow of the world below and a soft halo round the Sun, for reflections and bounce light
+  let envTex = null, envKey = '', pmrem = null;
+  function makeEnv(sd, fd, fc, fi) {
+    const key = [sd, fd, fc, fi].flat().map(v => Math.round(+v * 20)).join(','); // coarse, so a slow change of light rebuilds it now and then, not every frame
+    if (key === envKey) return; envKey = key;
+    const W = 256, H = 128, d = new Float32Array(W * H * 4);
+    const n = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); }, S = n(sd), F = fd ? n(fd) : null;
+    for (let j = 0; j < H; j++) { const th = ((j + 0.5) / H - 0.5) * Math.PI, cy = Math.sin(th), ch = Math.cos(th);
+      for (let i = 0; i < W; i++) { const ph = ((i + 0.5) / W - 0.5) * Math.PI * 2, x = Math.cos(ph) * ch, z = Math.sin(ph) * ch, o = (j * W + i) * 4;
+        let r = 0.006, g = 0.007, b = 0.011;
+        if (F) { const k = Math.max(0, x * F[0] + cy * F[1] + z * F[2]); const w = Math.pow(k, 1.6) * fi * 0.55; r += fc[0] * w; g += fc[1] * w; b += fc[2] * w; }
+        const ks = Math.max(0, x * S[0] + cy * S[1] + z * S[2]); const sw = Math.pow(ks, 24) * 2.2 + Math.pow(ks, 4) * 0.05; r += sw; g += sw * 0.96; b += sw * 0.9;
+        d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 1; } }
+    const t = new THREE.DataTexture(d, W, H, THREE.RGBAFormat, THREE.FloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.needsUpdate = true;
+    if (!pmrem) pmrem = new THREE.PMREMGenerator(renderer);
+    if (envTex) envTex.dispose(); envTex = pmrem.fromEquirectangular(t).texture; t.dispose();
+    if (LOOK === 2) scene.environment = envTex;
+  }
+  let lastLight = null;
+  // look 2: the Sun's shadow camera hugs the ship, so a 4096 map gives millimetre shadows
+  // look 3 (inside the cockpit): it hugs the cabin instead, so the canopy's frame and the panel cast crisp shadows
+  function fitShadow() {
+    if ((LOOK !== 2 && LOOK !== 3) || !shipInfo) return;
+    const ck = LOOK === 3 && shipInfo.cabin;
+    const [mn, mx] = shipInfo.box, c = ck ? shipInfo.cabin.c.slice() : [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2], R = ck ? shipInfo.cabin.r : shipInfo.rad * 1.05 + 0.5;
+    if (ship) c[1] += ship.position.y;
+    const sc = sun.shadow.camera; sc.left = sc.bottom = -R; sc.right = sc.top = R; sc.near = 150 - R * 1.6; sc.far = 150 + R * 1.6; sc.updateProjectionMatrix();
+    sun.target.position.set(...c); const L = lastLight || [0.5, 0.6, 0.6], l = Math.hypot(...L); sun.position.set(c[0] + L[0] / l * 150, c[1] + L[1] / l * 150, c[2] + L[2] / l * 150); sun.target.updateMatrixWorld();
+  }
+  function setLook(n, o = {}) {
+    LOOK = n; Object.assign(L2, o);
+    const big = n === 2 && GFX >= 3 ? 4096 : 2048; if (sun.shadow.mapSize.x !== big) { sun.shadow.mapSize.set(big, big); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    sun.shadow.bias = n === 2 ? -0.0003 : n === 3 ? -0.0002 : -0.0006; sun.shadow.normalBias = n === 2 ? 0.045 : n === 3 ? 0.012 : 0.06;
+    if (n !== 2 && n !== 3) { const c = sun.shadow.camera; c.left = c.bottom = -46; c.right = c.top = 46; c.near = 10; c.far = 400; c.updateProjectionMatrix(); sun.target.position.set(0, 0, 0); }
+    shipHull.uniforms.uCol.value.setRGB(...(n === 2 ? (L2.ink || [0.02, 0.022, 0.03]) : [0.95, 0.91, 0.82])); shipHull.uniforms.uPx.value = n === 2 ? (L2.inkPx ?? 1.0) : 1.6;
+    edgeMat.opacity = n === 2 ? (L2.edge ?? 0.3) : 0.75;
+    post.uniforms.uCon.value = n === 2 ? L2.con : 0; post.uniforms.uAOk.value = L2.aok ?? 1; post.uniforms.uGlowT.value = n === 2 ? L2.glowT : 0.62;
+    lightsFor(); fitShadow();
   }
   const shipRoot = new THREE.Group(), rockRoot = new THREE.Group(), fxRoot = new THREE.Group();
   scene.add(shipRoot, rockRoot, fxRoot);
@@ -417,14 +463,22 @@ export function create3D(canvas) {
   // light that only adds (glows, plumes): premultiplied, so it adds to the sky below without covering it
   const ADD = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, transparent: true, depthWrite: false };
 
+  function glassMat() {
+    const m = new THREE.MeshStandardMaterial({ color: 0x0a1014, roughness: 0.03, metalness: 0.0, transparent: true, depthWrite: false, envMapIntensity: 2.2, side: THREE.FrontSide });
+    m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>
+  { float fr=pow(1.-clamp(abs(dot(normalize(normal),normalize(vViewPosition))),0.,1.),2.6); gl_FragColor.a=mix(0.16,0.94,fr); }`); };
+    return m;
+  }
   // merge a built ship into a few meshes (one per kind of surface), one ink hull and one set of panel lines
   function bake(g, edgeAngle = 30) {
     g.updateMatrixWorld(true);
-    const groups = new Map(), hullParts = [], edgeParts = [], decals = [];
+    const groups = new Map(), hullParts = [], edgeParts = [], decals = [], glass = [], keepL = [];
     g.traverse(m => {
+      if (m.isLight) { keepL.push(m); return; }
       if (!m.isMesh) return;
       if (m.userData.decal) { decals.push(m); return; }
-      const mt = m.material;
+      if (m.material && m.material.userData.glass) { glass.push(m); return; }
+      const mt = m.material, smooth = !!mt.userData.smooth;
       let geo = m.geometry.clone(); geo.applyMatrix4(m.matrixWorld);
       if (geo.index) geo = geo.toNonIndexed();
       const n = geo.attributes.position.count;
@@ -432,8 +486,8 @@ export function create3D(canvas) {
       if (mt.vertexColors && geo.attributes.color) col = geo.attributes.color.array.slice();
       else { col = new Float32Array(n * 3); for (let i = 0; i < n; i++) col.set([mt.color.r, mt.color.g, mt.color.b], i * 3); }
       const out = new THREE.BufferGeometry();
-      out.setAttribute('position', geo.attributes.position.clone()); out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); out.computeVertexNormals();
-      const key = [mt.roughness, mt.metalness, mt.emissive.getHex(), mt.emissiveIntensity].join('|');
+      out.setAttribute('position', geo.attributes.position.clone()); out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); if (smooth && geo.attributes.normal) out.setAttribute('normal', geo.attributes.normal.clone()); else out.computeVertexNormals();
+      const key = [mt.roughness, mt.metalness, mt.emissive.getHex(), mt.emissiveIntensity, mt.side, smooth, mt.envMapIntensity, mt.userData.panel ?? -1, mt.userData.grime ?? -1, !!mt.userData.noCast].join('|');
       if (!groups.has(key)) groups.set(key, { mt, list: [] });
       groups.get(key).list.push(out);
       if (!m.userData.noInk) {
@@ -444,20 +498,23 @@ export function create3D(canvas) {
     });
     const out = new THREE.Group();
     for (const { mt, list } of groups.values()) {
-      const sm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: mt.roughness, metalness: mt.metalness, flatShading: true, emissive: mt.emissive, emissiveIntensity: mt.emissiveIntensity });
-      rimify(sm, 0xbfd8ff, 0.9); detail(sm, 2.2, 0.5, 0.22, sm.emissiveIntensity > 0.3 && mt.emissive.getHex() ? 0 : 0.9);
-      { const me = new THREE.Mesh(mergeGeometries(list), sm); me.castShadow = me.receiveShadow = true; out.add(me); }
+      const sm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: mt.roughness, metalness: mt.metalness, flatShading: !mt.userData.smooth, emissive: mt.emissive, emissiveIntensity: mt.emissiveIntensity, side: mt.side, envMapIntensity: mt.envMapIntensity });
+      rimify(sm, 0xbfd8ff, 0.9); detail(sm, 2.2, mt.userData.smooth ? 0 : (mt.userData.bump ?? 0.5), mt.userData.smooth ? Math.min(0.1, mt.userData.grime ?? 0.1) : (mt.userData.grime ?? 0.22), mt.userData.panel ?? (sm.emissiveIntensity > 0.3 && mt.emissive.getHex() ? 0 : 0.9));
+      { const me = new THREE.Mesh(mergeGeometries(list), sm); me.castShadow = !mt.userData.noCast; me.receiveShadow = true; out.add(me); }
     }
-    out.add(new THREE.Mesh(mergeGeometries(hullParts), shipHull));
-    out.add(new THREE.LineSegments(mergeGeometries(edgeParts), edgeMat));
-    for (const d of decals) { d.removeFromParent(); out.add(d); }
+    if (hullParts.length) out.add(new THREE.Mesh(mergeGeometries(hullParts), shipHull));
+    if (edgeParts.length) out.add(new THREE.LineSegments(mergeGeometries(edgeParts), edgeMat));
+    for (const l of keepL) { l.matrixWorld.decompose(l.position, l.quaternion, l.scale); l.removeFromParent(); out.add(l); }
+    for (const d of decals) { d.matrixWorld.decompose(d.position, d.quaternion, d.scale); d.removeFromParent(); if (LOOK === 2 && d.material.isMeshBasicMaterial) { const o = d.material; d.material = new THREE.MeshStandardMaterial({ map: o.map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 0.55, metalness: 0 }); o.dispose(); d.receiveShadow = true; } out.add(d); }
+    if (glass.length) { const gm = glassMat(); const list = glass.map(m => { let q = m.geometry.clone(); q.applyMatrix4(m.matrixWorld); if (q.index) q = q.toNonIndexed(); if (!q.attributes.normal) q.computeVertexNormals(); const o = new THREE.BufferGeometry(); o.setAttribute('position', q.attributes.position); o.setAttribute('normal', q.attributes.normal); return o; });
+      const gl = new THREE.Mesh(mergeGeometries(list), gm); gl.renderOrder = 5; gl.castShadow = false; gl.receiveShadow = false; out.add(gl); }
     out.userData.info = g.userData.info;
     g.traverse(m => { if (m.isMesh && !m.userData.decal) { m.geometry.dispose(); m.material.dispose(); } });
     return out;
   }
   function disposeTree(o) { o.traverse(m => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.userData.om) { if (m.userData.om !== shipHull) m.userData.om.dispose(); m.userData.om = null; } if (m.material && m.material !== shipHull && m.material !== rockHull && m.material !== edgeMat && m.material !== wireMat && m.material !== wireFill) { if (m.material.map && m.material.map !== haloTex) m.material.map.dispose(); m.material.dispose(); } }); }
   function buildShip(model, name, no) {
-    const g = bake(BUILD[model] ? BUILD[model](name, no) : wren(name, no), model === 'petrel' ? 32 : 30);
+    const [mid, cfg] = model.split('@'); const g = bake((BUILD[mid] || wren)(name, no, cfg), mid === 'petrel' ? 32 : 30);
     const bb = new THREE.Box3().setFromObject(g);
     const info = g.userData.info;
     info.box = [bb.min.toArray(), bb.max.toArray()];
@@ -474,12 +531,20 @@ export function create3D(canvas) {
     vertexShader: `varying float vT; void main(){ vT=uv.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
     fragmentShader: `uniform vec3 uCol; uniform float uI; varying float vT; void main(){ float a=pow(1.-vT,1.6)*uI; gl_FragColor=vec4(uCol,a); }`
   });
+  // ships with sockets in the hull (the Lark): the modules are part of the build, one size per tier
+  const tierOf = n => n >= 200 ? 5 : n >= 100 ? 4 : n >= 50 ? 3 : n >= 25 ? 2 : n >= 10 ? 1 : 0, TIER_N = [1, 10, 25, 50, 100, 200];
+  let lastArgs = null;
+  const integ = model => { const m = MODELS[model.split('@')[0]]; return !!(m && m.integ); };
+  const withMods = model => { const own = MOD_IDS.filter(id => (modCounts[id] || 0) > 0); return own.length ? model + (model.includes('@') ? '' : '@') + '/M=' + own.map(id => id + ':' + TIER_N[tierOf(modCounts[id])]).join(',') : model; };
   function setShip(model, name, no, force) {
+    lastArgs = [model, name, no];
+    if (integ(model)) model = withMods(model);
     const key = model + '|' + name + '|' + no;
     if (key === shipKey && ship && !force) return shipInfo;
     if (ship) { shipRoot.remove(ship); disposeTree(ship); }
     plumes.length = 0; modGroup = null; modKey = ''; orbiters.length = 0;
     ship = buildShip(model, name, no); shipKey = key; shipInfo = ship.userData.info;
+    if (shipInfo.integ) { modSlots = { ...(shipInfo.modPts || {}) }; modBox = null; }
     // exhaust: a widening cone behind each nozzle, faint and see-through as a vacuum plume is
     for (const [x, y, z, r] of shipInfo.engines) {
       const L = r * 7, geo = new THREE.CylinderGeometry(r * 2.4, r * 0.95, L, 24, 1, true);
@@ -492,13 +557,14 @@ export function create3D(canvas) {
     {
       // navigation lights, by the convention of ships and aircraft: red to port, green to starboard, a white strobe on top; and the floodlights' glow
       const [mn, mx] = shipInfo.box, cx = (mn[0] + mx[0]) / 2, cy = (mn[1] + mx[1]) / 2;
-      for (const [col, pos, sz] of [[0xff3a2a, [cx, cy, mn[2] - 0.1], 2.2], [0x3dff7a, [cx, cy, mx[2] + 0.1], 2.2], [0xffffff, [cx - 0.2 * (mx[0] - mn[0]), mx[1] + 0.1, 0], 1.8],
+      for (const [col, pos, sz] of shipInfo.navs ? shipInfo.navs.map(([c, p, z]) => [c, p, z * 0.55]) : [[0xff3a2a, [cx, cy, mn[2] - 0.1], 2.2], [0x3dff7a, [cx, cy, mx[2] + 0.1], 2.2], [0xffffff, [cx - 0.2 * (mx[0] - mn[0]), mx[1] + 0.1, 0], 1.8],
         [0xfff0d0, [mx[0] - 0.3, cy - 0.25 * (mx[1] - mn[1]), 0.35 * (mx[2] - mn[2])], 3.2], [0xfff0d0, [mx[0] - 0.3, cy - 0.25 * (mx[1] - mn[1]), -0.35 * (mx[2] - mn[2])], 3.2]]) {
-        const h = halo(col, sz, 0.95); h.position.fromArray(pos); ship.add(h); if (col === 0xffffff) shipInfo.strobe = h;
+        const h = halo(col, sz * 0.42, 0.85); h.position.fromArray(pos); ship.add(h); if (col === 0xffffff) shipInfo.strobe = h;
       }
     }
     shipRoot.add(ship);
-    setMods(modCounts);
+    if (!shipInfo.integ) setMods(modCounts);
+    fitShadow();
     return shipInfo;
   }
 
@@ -507,8 +573,10 @@ export function create3D(canvas) {
   const orbiters = [];
   // how many of a kind you see: 1, 2, 3 or 4 for 1, 3, 7 and 15 or more
   const visOf = n => n > 0 ? Math.min(4, Math.ceil(Math.log2(n + 1))) : 0;
-  function setMods(counts) {
+  function setMods(counts, only) {
     modCounts = { ...counts };
+    if (only) return modSlots;
+    if (shipInfo && shipInfo.integ && lastArgs) { setShip(...lastArgs); return modSlots; }
     const key = MOD_IDS.map(id => visOf(modCounts[id] || 0)).join('');
     if (key === modKey && (modGroup ? modGroup.parent === ship : true) && ship) return modSlots;
     modKey = key;
@@ -641,12 +709,13 @@ export function create3D(canvas) {
 
   // ---------- camera: rows are its x, y, z axes in the world (it looks along -z), f in CSS px, cx, cy the point
   // straight ahead on screen ----------
+  function setNear(n = 0.3, F = 6000) { NEAR[0] = n; NEAR[1] = F; }
   function setCam(pos, rows, f, cx, cy) {
     const [x, y, z] = rows;
     cam.matrix.set(x[0], y[0], z[0], pos[0], x[1], y[1], z[1], pos[1], x[2], y[2], z[2], pos[2], 0, 0, 0, 1);
     camFill.position.set(pos[0] + y[0] * 30, pos[1] + y[1] * 30, pos[2] + y[2] * 30);
     cam.updateMatrixWorld(true);
-    const n = 0.3, F = 6000;
+    const n = NEAR[0], F = NEAR[1]; post.uniforms.uNF.value.set(n, F);
     cam.projectionMatrix.set(
       2 * f / W, 0, 1 - 2 * cx / W, 0,
       0, 2 * f / H, 2 * cy / H - 1, 0,
@@ -656,29 +725,37 @@ export function create3D(canvas) {
   }
   // light: the Sun's direction in the world, and a fill reflected from the planet below
   function setLight(dir, fillDir, fillCol, fillI) {
+    lastLight = dir;
+    if (LOOK === 2) { makeEnv(dir, fillDir, fillCol || [0, 0, 0], fillI || 0);
+      const fc = fillCol || [0, 0, 0], fi = fillI || 0;
+      if (fillDir) hemi.position.set(fillDir[0], fillDir[1], fillDir[2]); hemi.color.setRGB(fc[0], fc[1], fc[2]); hemi.groundColor.setRGB(0.13 * L2.bounce, 0.12 * L2.bounce, 0.11 * L2.bounce);
+      hemi.intensity = hemiI = fi * L2.hemi + L2.bounce; fillI = fi * L2.fill; }
     sun.position.set(dir[0] * 100, dir[1] * 100, dir[2] * 100);
-    if (GFX >= 1) { sun.position.set(dir[0] * 150, dir[1] * 150, dir[2] * 150); if (fillDir) { fill.position.set(fillDir[0] * 100, fillDir[1] * 100, fillDir[2] * 100); fill.color.setRGB(...fillCol); fill.intensity = fillI; } else fill.intensity = 0; return; }
+    if (GFX >= 1) { sun.position.set(dir[0] * 150, dir[1] * 150, dir[2] * 150); if (fillDir) { fill.position.set(fillDir[0] * 100, fillDir[1] * 100, fillDir[2] * 100); fill.color.setRGB(...fillCol); fill.intensity = fillI; } else fill.intensity = 0; fitShadow(); return; }
     if (fillDir) { fill.position.set(fillDir[0] * 100, fillDir[1] * 100, fillDir[2] * 100); fill.color.setRGB(...fillCol); fill.intensity = fillI * 3; } else fill.intensity = 0;
   }
 
   // ---------- the print pass (four-colour process, the same screens as the planets) ----------
   const post = new THREE.ShaderMaterial({
-    uniforms: { uArt: { value: 0 }, uT: { value: 0 }, uDepth: { value: null }, uGfx: { value: GFX }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uScene: { value: null }, uDpr: { value: 1 }, uMix: { value: 0.48 }, uInk: { value: new THREE.Color(0x15110e) } },
+    uniforms: { uArt: { value: 0 }, uT: { value: 0 }, uDepth: { value: null }, uGfx: { value: GFX }, uAO: { value: 1 }, uAOk: { value: 1 }, uNF: { value: new THREE.Vector2(0.3, 6000) }, uRes: { value: new THREE.Vector2(1, 1) }, uScene: { value: null }, uDpr: { value: 1 }, uMix: { value: 0.48 }, uCon: { value: 0 }, uGlowT: { value: 0.62 }, uInk: { value: new THREE.Color(0x15110e) } },
     depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending,
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`,
     fragmentShader: `
 float h21(vec2 p);
-uniform float uArt; uniform float uT; uniform sampler2D uScene; uniform sampler2D uDepth; uniform float uGfx; uniform float uAO; uniform vec2 uRes; uniform float uDpr; uniform float uMix; uniform vec3 uInk; varying vec2 vUv;
-float lin(vec2 uv){ float z=texture2D(uDepth,uv).x*2.-1.; return 2.*0.3*6000./(6000.+0.3-z*(6000.-0.3)); }
+uniform float uArt; uniform float uT; uniform sampler2D uScene; uniform sampler2D uDepth; uniform float uGfx; uniform float uAO; uniform float uAOk; uniform vec2 uRes; uniform float uDpr; uniform float uMix; uniform float uCon; uniform float uGlowT; uniform vec3 uInk; varying vec2 vUv;
+uniform vec2 uNF;
+float lin(vec2 uv){ float z=texture2D(uDepth,uv).x*2.-1.; return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-z*(uNF.y-uNF.x)); }
 // ambient occlusion from the depth alone: a point is shaded when it lies deeper than the middle of pairs of points either side of it
+// a dense fixed spiral, so no grain; shallow dips from the hull's own curve are ignored, and parts a metre apart
+// don't shade each other, so only real contact shadows (a seam, a fin root, a pylon) darken
 float aoAt(vec2 uv){
   float dc=lin(uv); if(dc>3000.) return 1.;
-  float rad=min(0.06, 2.2/dc*(uRes.y/uRes.x)*0.9), occ=0., n=0.;
-  for(int i=0;i<10;i++){ float a=float(i)*2.39996+h21(gl_FragCoord.xy)*6.28, r=rad*sqrt((float(i)+0.5)/10.);
+  float rad=min(0.06, 2.2*uAOk/dc*(uRes.y/uRes.x)*0.9), occ=0., n=0.;
+  for(int i=0;i<24;i++){ float a=float(i)*2.39996, r=rad*sqrt((float(i)+0.5)/24.);
     vec2 o=vec2(cos(a),sin(a)*uRes.x/uRes.y)*r; float d1=lin(uv+o), d2=lin(uv-o);
-    float w=step(abs(d1-dc),1.6)*step(abs(d2-dc),1.6);
-    occ+=w*clamp((dc-(d1+d2)*0.5)/0.35,0.,1.); n+=1.; }
-  return 1.-clamp(occ/n*3.6,0.,0.85); }
+    float w=step(abs(d1-dc),0.6*uAOk)*step(abs(d2-dc),0.6*uAOk); // parts a metre apart don't shade each other
+    occ+=w*clamp((dc-(d1+d2)*0.5-0.04*uAOk)/(0.25*uAOk),0.,1.); n+=1.; }
+  return 1.-clamp(occ/n*3.,0.,0.8); }
 float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x), mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.,1.)),f.x), f.y); }
 float fb(vec2 p){ float s=0., a=0.5; for(int i=0;i<3;i++){ s+=a*vn(p); p=p*2.03+vec2(17.1,9.3); a*=0.5; } return s*1.3; }
@@ -698,13 +775,16 @@ void main(){
   if(uGfx>2.5||uArt>0.5){ // light spills from the brightest parts
     // the sample ring turns from pixel to pixel, so a small bright source spills a soft glow, not a flower of copies
     float spr=1., j0=h21(gl_FragCoord.xy)*6.2832, jr=0.75+0.5*h21(gl_FragCoord.yx+7.1);
-    for(int i=0;i<16;i++){ float an=float(i)*2.39996+j0, r=(3.+float(i)*1.6)*jr*spr/uRes.y; vec4 t=texture2D(uScene,vUv+vec2(cos(an)*uRes.y/uRes.x,sin(an))*r); glow+=max(t.rgb-0.62,0.)*2.2; }
+    // in the photographic look the ring turns slowly across the picture instead, so the glow has no grain
+    if(uCon>0.){ j0=vn(px/14.)*6.2832; jr=1.; }
+    for(int i=0;i<16;i++){ float an=float(i)*2.39996+j0, r=(3.+float(i)*1.6)*jr*spr/uRes.y; vec4 t=texture2D(uScene,vUv+vec2(cos(an)*uRes.y/uRes.x,sin(an))*r); glow+=max(t.rgb-uGlowT,0.)*2.2; }
     glow/=16.; if(uArt>1.5&&uArt<2.5) glow*=vec3(1.2,0.62,0.45)*1.2; else if(uArt>2.5) glow*=vec3(1.1,0.84,0.74); c+=glow*1.4; c=c/(1.+0.18*c); c=pow(c,vec3(1.06)); }
   if(uArt>1.5){
     // photographic: no screens, no paper; film grain and the lens's fall-off
     vec3 ph=clamp((c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14),0.,1.);
     ph=mix(vec3(lum(ph)),ph,uArt<2.5?1.2:1.1);
-    ph+=(h21(floor(px*1.3)+uT)-0.5)*(uArt<2.5?0.05:0.025)*(0.35+0.65*sqrt(lum(ph)));
+    if(uCon>0.){ vec3 tw=smoothstep(0.08,0.45,ph); ph=mix(ph, ph*ph*(3.-2.*ph), 0.45*uCon*tw); ph=pow(ph, vec3(1.+0.12*uCon*tw.g)); } // contrast in the mid-tones; the shadows keep their detail
+    if(uCon<=0.) ph+=(h21(floor(px*1.3)+uT)-0.5)*(uArt<2.5?0.05:0.025)*(0.35+0.65*sqrt(lum(ph)));
     vec2 q=vUv-0.5; ph*=1.-dot(q,q)*(uArt<2.5?0.75:0.45);
     vec3 pm=mix(clamp(s.rgb,0.,1.), ph*a, smoothstep(0.02,0.25,a));
     float ga=max(max(glow.r,glow.g),glow.b); pm+=glow*(1.-a)*0.9; a=max(a,min(1.,ga*0.9));
@@ -824,7 +904,7 @@ void main(){
     const list = []; ship.traverse(m => list.push(m));
     for (const m of list) {
       if (m.isLineSegments) { m.visible = m.userData.isWire ? on : !on; continue; }
-      if (!m.isMesh || m.isSprite || m.userData.decal) continue;
+      if (!m.isMesh || m.isSprite || m.userData.decal || !m.geometry || !m.geometry.attributes || !m.geometry.attributes.position) continue;
       const mt = m.userData.om || m.material;
       if (mt.type === 'ShaderMaterial' && mt !== shipHull) continue;   // plumes and glows stay as they are
       if (on) {
@@ -836,7 +916,7 @@ void main(){
       } else if (m.userData.om) { m.material = m.userData.om; m.userData.om = null; m.visible = true; if (m.userData.wl) m.userData.wl.visible = false; }
     }
   }
-  return {
+  return { setNear,
     wire,
     setArt: (n, t) => { post.uniforms.uArt.value = n; post.uniforms.uT.value = t || 0; },
     renderWith: (sc, c, o = {}) => { if (!RT) return; renderer.setRenderTarget(RT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(sc, c);
@@ -844,7 +924,9 @@ void main(){
       renderer.render(postScene, postCam); post.uniforms.uAO.value = ao; shown = true; },
     renderer: () => renderer, size: () => [W, H, PR],
     setGfx, gfx: () => GFX, setMods, modSlots: () => modSlots, modBox: () => modBox,
-    THREE, scene, setShip, setBurn, addRock, dropRock, clearRocks, setCam, setLight, resize, render, hide, thumbs,
+    THREE, scene, setLook, setShip, setBurn, addRock, dropRock, clearRocks, setCam, setLight, resize, render, hide, thumbs,
     get info() { return shipInfo; }, ship: () => ship, rocks: rockRoot
   };
 }
+
+export const LAB = { THREE, mat, mesh, loft, chamfer, cyl, box, along, decal, glass, metal, lamp, rcs, harpoon, BUILD, MODELS, torus, gold, PAL };
