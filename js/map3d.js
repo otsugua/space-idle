@@ -336,9 +336,53 @@ export function createMap3D(G, R) {
     label('You are here', sun.clone().add(V(0, 0.7, 0)), 'here', '26,000 ly from the centre');
     label('Galactic centre', V(0, 1.2, 0), st.sel === 'sgra' ? 'sel' : st.visited.includes('sgra') ? 'vis' : 'un', 'Sagittarius A*, a black hole of 4 million Suns');
     g.add(ribbon([sun, V(0, 0.05, 0)], lineMat(0xe0592f, 1.6, 0.9, 0.3, 0.2)));
-    label('To Andromeda · 2.5 million ly', V(-22, 2, -10), 'zone' + (st.sel === 'andromeda' ? ' sel' : ''));
-    picks.push({ id: 'sgra', p: V(0, 0, 0), w: 1 }, { id: 'andromeda', p: V(-22, 2, -10), w: 1 }, { id: '@here', p: sun.clone(), w: 0 });
+    // Andromeda, in its true direction from the Sun (galactic longitude 121°, latitude −22°), much nearer and
+    // smaller than it really is: at this scale it would sit 960 units away and be twice the Milky Way's size
+    const cdir = V(-sun.x, 0, -sun.z).normalize(), side = V(cdir.z, 0, -cdir.x), lA = 121.2 * D2R, bA = -21.6 * D2R;
+    const dA = cdir.clone().multiplyScalar(Math.cos(bA) * Math.cos(lA)).add(side.clone().multiplyScalar(Math.cos(bA) * Math.sin(lA))).add(V(0, Math.sin(bA), 0)).normalize();
+    const and = sun.clone().add(dA.clone().multiplyScalar(27));
+    g.add(buildAndromeda(and, dA, rnd, gauss));
+    g.add(ribbon([sun, and], lineMat(0xb9b0a0, 1.2, 0.35, 0.25, 0.35)));
+    label('Andromeda', and.clone().add(V(0, 6, 0)), st.sel === 'andromeda' ? 'sel' : st.visited.includes('andromeda') ? 'vis' : 'un', '2.5 million ly · drawn much nearer');
+    const hereP = st.here === 'sgra' ? V(0, 0, 0) : st.here === 'andromeda' ? and.clone() : sun.clone();
+    picks.push({ id: 'sgra', p: V(0, 0, 0), w: 1 }, { id: 'andromeda', p: and.clone(), w: 1 }, { id: '@here', p: hereP, w: 0 });
     label('The Milky Way', V(0, 0, 50000 * K + 1.5), 'zone', 'about 100,000 light-years across');
+    return g;
+  }
+
+  // Andromeda (M31): a big bulge, a dusty disc with a ring of young stars about 30,000 ly out, and two
+  // companions, M32 and M110. Seen from the Sun its disc is tipped 77° from face-on
+  function buildAndromeda(c, d, rnd, gauss) {
+    const g = new THREE.Group(), R = 5.5, list = [], glow = [];
+    // the disc's axes: its pole 77° from the line to the Sun, turned 38° (its position angle on our sky)
+    let up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize();
+    up.applyAxisAngle(d, 38 * D2R);
+    const pole = d.clone().negate().multiplyScalar(Math.cos(77 * D2R)).add(up.clone().multiplyScalar(Math.sin(77 * D2R))).normalize();
+    const ex = V().crossVectors(pole, d).normalize(), ez = V().crossVectors(ex, pole).normalize();
+    const at = (x, y, z) => [c.x + ex.x * x + pole.x * y + ez.x * z, c.y + ex.y * x + pole.y * y + ez.y * z, c.z + ex.z * x + pole.z * y + ez.z * z];
+    for (let k = 0; k < 2600; k++) {   // the bulge: old, yellow stars
+      const r = Math.abs(gauss()) * R * 0.13, a = rnd() * 6.283, h = gauss() * R * 0.07;
+      list.push({ p: at(Math.cos(a) * r, h, Math.sin(a) * r), c: [1, 0.84, 0.6].map(v => v * 0.5), s: 1.4 + rnd() * 1.8 });
+    }
+    for (let k = 0; k < 8000; k++) {   // the disc: two wound arms, a bright ring of young stars, a dark lane inside it
+      const kind = rnd(); let r, a;
+      if (kind < 0.28) { r = R * (0.5 + gauss() * 0.035); a = rnd() * 6.283; }
+      else if (kind < 0.75) { r = R * (0.14 + Math.pow(rnd(), 0.9) * 0.9); a = (rnd() < 0.5 ? 0 : Math.PI) + Math.log(r / (R * 0.14)) / Math.tan(14 * D2R) + gauss() * 0.22; }
+      else { r = Math.min(R * 1.1, R * 0.1 - Math.log(1 - rnd() * 0.98) * R * 0.24); a = rnd() * 6.283; }
+      if (Math.abs(r - R * 0.41) < R * 0.03 && rnd() < 0.8) continue;   // the dust lane
+      const blue = r > R * 0.42 && rnd() < 0.5, ring = kind < 0.28;
+      let col = blue ? [0.62, 0.76, 1] : [1, 0.88, 0.7], sz = (blue ? 1.9 : 1.3) + rnd() * 1.4;
+      if (ring && rnd() < 0.06) { col = [1, 0.46, 0.6]; sz = 3; }
+      list.push({ p: at(Math.cos(a) * r, gauss() * R * 0.012, Math.sin(a) * r), c: col.map(v => v * 0.5), s: sz });
+    }
+    for (let k = 0; k < 90; k++) { const r = Math.pow(rnd(), 0.7) * R * 0.8, a = rnd() * 6.283; glow.push({ p: at(Math.cos(a) * r, 0, Math.sin(a) * r), c: [0.035, 0.03, 0.026], s: 40 + rnd() * 40 }); }
+    for (let k = 0; k < 14; k++) glow.push({ p: at(gauss() * R * 0.05, 0, gauss() * R * 0.05), c: [0.06, 0.045, 0.028], s: 60 + rnd() * 50 });
+    // M32, small and round, just off the disc; M110, a fainter oval further out
+    for (const [x, z, n, w] of [[R * 0.12, -R * 0.34, 260, 0.035], [-R * 0.08, R * 0.62, 420, 0.08]]) {
+      for (let k = 0; k < n; k++) list.push({ p: at(x + gauss() * R * w, gauss() * R * w * 0.7, z + gauss() * R * w * 1.4), c: [1, 0.88, 0.7].map(v => v * 0.4), s: 1.2 + rnd() * 1.2 });
+      glow.push({ p: at(x, 0, z), c: [0.03, 0.025, 0.018], s: 26 });
+    }
+    g.add(points(list, 1, true)); g.add(points(glow, 1, true));
     return g;
   }
 

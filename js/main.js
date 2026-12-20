@@ -178,7 +178,7 @@ function mapState() {
 const MAPV = {
   sun: { az: -2.05, el: 0.6, dist: 25, t: [0.5, 0, 1.5], min: 3, max: 60 },
   stars: { az: -1.2, el: 0.5, dist: 34, t: [0, 0, 0], min: 6, max: 110 },
-  gal: { az: -0.9, el: 0.8, dist: 56, t: [-1, 0, 1], min: 10, max: 150 }
+  gal: { az: 0.35, el: 0.8, dist: 56, t: [-1, 0, 1], min: 10, max: 150 }   // turned so Andromeda shows above the Sun
 };
 function mapBuild() {
   if (!MAP) return; MAP.view.style = MAP3D;
