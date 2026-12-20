@@ -97,38 +97,57 @@ void main(){
 export const BODY_GLSL = {
 sol: `
 vec4 surf(vec3 p,float la,float lo,vec2 uv){
-  // granules: cells of hot gas rising, about 1,000 km across, with darker lanes where it sinks again
-  float gid; float g=cells(p,62.,1.,gid);
-  float gid2; float g2=cells(p*1.6+3.1,62.,1.,gid2);
-  float gran=1.-smoothstep(0.25,0.95,g)*0.55-smoothstep(0.3,1.,g2)*0.25;
-  // brighter and dimmer patches across the disc: the granules are not all alike
-  float mott=0.5+0.5*snoise(p*9.+uSeed);
-  // the supergranule network, about 30,000 km across
-  float sid; float sg=cells(p,26.,1.,sid);
-  float net=smoothstep(0.55,0.95,sg);
-  // sunspot groups in two belts either side of the equator (they drift towards it through the 11-year cycle)
-  float spot=0., pen=0., fac=0.;
+  // the chromosphere, a few thousand km above the visible surface, as solar telescopes photograph it: in the ultraviolet
+  // light of hot helium (30.4 nm, which NASA's SDO shows in orange) or the red light of hydrogen.
+  // r: brightness, g: active regions, b: filaments, a: a number per cell for the shimmer
+  vec3 wq=p+0.035*vec3(snoise(p*14.+uSeed),snoise(p*14.+uSeed+5.),snoise(p*14.+uSeed+9.));
+  // the network: bright knots along the edges of supergranules, cells of rising gas about 30,000 km across
+  float sid; float sg=cells(wq,24.,1.,sid);
+  float net=smoothstep(0.5,1.05,sg)*(0.55+0.45*snoise(p*95.+uSeed));
+  // mottles and fibrils: small bright and dark blobs, and short streaks between them
+  float m1=fbm(p*30.+uSeed*1.3), m2=snoise(p*140.+uSeed*2.1);
+  float I=0.42+0.3*m1+0.08*m2+0.24*net;
+  float pl=0., spot=0.;
   for(int i=0;i<9;i++){
+    // the same groups the flares and loops come from (see region() in the body shader)
     vec3 h=hash3(vec3(float(i)*7.13,uSeed.y,3.7));
     float lat=(h.x<0.5?1.:-1.)*(8.+h.y*24.), lon=h.z*360.;
-    vec3 c=normalize(vec3(cos(lat*D2R)*cos(lon*D2R),sin(lat*D2R),-cos(lat*D2R)*sin(lon*D2R)));
-    float d=acos(clamp(dot(p,c),-1.,1.))/D2R;
-    float sz=0.6+h.y*1.6;
-    // a leading spot and a trailing one, east-west along the belt
-    vec3 e=normalize(cross(vec3(0.,1.,0.),c));
+    vec3 c=LL(lat,lon);
+    float d=adeg(p,c), sz=0.6+h.y*1.6;
+    if(d>sz*9.) continue;
+    vec3 e=normalize(cross(vec3(0.,1.,0.),c)), u=cross(c,e), q=p-c;
+    float x=dot(q,e)/D2R, y=dot(q,u)/D2R;
+    // plage: bright gas over the group's magnetic field, much wider than its spots, with a ragged edge
+    float ar=1.-smoothstep(0.5,1.,d/(sz*5.)+0.45*fbm3(p*16.+float(i)*3.1));
+    // inside it, bright loops and knots stretched between the group's two magnetic poles, east to west
+    float st=0.5+0.5*snoise(vec3(x*0.9,y*2.6,float(i)*5.));
+    float kn=pow(max(0.,snoise(p*120.+float(i))),2.);
+    pl=max(pl,ar);
+    I+=ar*(0.24+0.3*st+0.4*kn)*(0.65+0.35*h.y);
+    // the spots themselves: dark in hydrogen light (in helium light the loops above hide them)
     vec3 c2=normalize(c+e*(0.02+0.03*h.x));
-    float d2=acos(clamp(dot(p,c2),-1.,1.))/D2R;
     float wob=snoise(p*40.+float(i))*0.25;
-    spot=max(spot,1.-smoothstep(0.35*sz,0.5*sz,d+wob*0.3));
-    spot=max(spot,(1.-smoothstep(0.25*sz,0.38*sz,d2+wob*0.3))*step(0.4,h.x));
-    pen=max(pen,1.-smoothstep(0.8*sz,1.1*sz,min(d,d2*1.2)+wob*0.5));
-    fac=max(fac,(1.-smoothstep(1.5*sz,4.5*sz,min(d,d2)))*(0.5+0.5*snoise(p*30.+float(i)*3.)));
+    spot=max(spot,1.-smoothstep(0.3*sz,0.48*sz,d+wob*0.3));
+    spot=max(spot,(1.-smoothstep(0.22*sz,0.36*sz,adeg(p,c2)+wob*0.3))*step(0.4,h.x));
   }
-  vec3 col=vec3(1.0,0.9,0.72)*(0.8+0.2*gran)*(0.93+0.07*mott)*(1.-net*0.07);
-  col*=1.+fac*0.12*(1.-pen);
-  col=mix(col,vec3(0.62,0.38,0.2)*(0.8+0.2*gran),pen*0.85);   // penumbra: filaments of cooler gas
-  col=mix(col,vec3(0.16,0.07,0.03),spot);                     // umbra: about 3,500 C, still bright, but dark beside the rest
-  return vec4(col,fract(gid*7.3));
+  // filaments: prominences seen from above, long dark threads of cooler gas held up by magnetic fields.
+  // The same ones stand out as prominences when the Sun's turning brings them to the edge
+  float fil=0.;
+  for(int j=0;j<9;j++){
+    vec3 h=hash3(vec3(float(j)*5.31+2.,uSeed.z,8.9));
+    vec3 c=LL((h.x<0.5?1.:-1.)*(12.+h.y*48.),h.z*360.+float(j)*40.);
+    if(dot(p,c)<0.9) continue;
+    float an=h.x*10.7+h.y*2.;
+    vec3 e0=normalize(cross(vec3(0.,1.,0.),c)), n0=cross(c,e0);
+    vec3 e=e0*cos(an)+n0*sin(an), u=cross(c,e), q=p-c;
+    float x=dot(q,e)/D2R, y=dot(q,u)/D2R, L=5.+h.y*11.;
+    float yy=y-sin(x*0.3+h.z*6.)*1.3-snoise(vec3(x*0.25,h.x*9.,1.))*1.1;
+    float w=(0.35+0.45*h.z)*(1.-smoothstep(0.55,1.,abs(x)/L))*(0.55+0.45*snoise(vec3(x*0.7,h.y*7.,2.)));
+    fil=max(fil,(1.-smoothstep(w*0.35,w,abs(yy)))*step(0.02,w));
+  }
+  I=mix(I,0.1,spot*0.8);
+  I*=1.-fil*0.7;
+  return vec4(clamp(I,0.,1.),pl,fil,fract(sid*7.3));
 }`,
 proxb: `
 vec4 surf(vec3 p,float la,float lo,vec2 uv){
@@ -1142,70 +1161,105 @@ float flareT(vec3 h){ float P=50.+70.*fract(h.z*13.7+h.x*3.1); return mod(uTime+
 float flareK(vec3 h){ if(h.y<0.2) return 0.; float t=flareT(h); return t<1.5?t/1.5:exp(-(t-1.5)/5.); }
 // distance from p to the segment ab, and where along it
 vec2 segD(vec2 p,vec2 a,vec2 b){ vec2 ab=b-a; float t=clamp(dot(p-a,ab)/max(dot(ab,ab),1e-8),0.,1.); return vec2(length(p-a-ab*t),t); }
-// loops of hot gas over the active regions (bright when a region flares), prominences of cooler gas held up
-// by magnetic fields at the limb, and the front of a mass ejection after the biggest flares
+// the colours of the Sun in these pictures, from faint to brightest: dark red, red-orange, orange, gold, white
+vec3 solCol(float I){
+  I=max(I,0.);
+  vec3 c=vec3(0.3,0.025,0.)*smoothstep(0.,0.22,I);
+  c=mix(c,vec3(0.86,0.2,0.015),smoothstep(0.12,0.42,I));
+  c=mix(c,vec3(1.,0.47,0.06),smoothstep(0.38,0.66,I));
+  c=mix(c,vec3(1.,0.74,0.3),smoothstep(0.62,0.92,I));
+  c=mix(c,vec3(1.,0.95,0.82),smoothstep(0.88,1.35,I));
+  return c;
+}
+// an arch of gas over the edge, seen side on: a few twisted strands from one footpoint to the other.
+// u: the direction of its middle, L: half its width (radians round the edge), H: its height, in solar radii
+float arch(vec2 p,vec2 u,float L,float H,float wid,float tw,float sd){
+  if(length(p-u*(1.+H*0.55))>max(L*1.15,H*0.7)+0.05) return 0.;
+  vec2 tn=vec2(-u.y,u.x); float acc=0.;
+  for(int k=0;k<3;k++){
+    float fk=float(k), dm=9., tm=0.;
+    vec2 q0=u*cos(L)+tn*sin(L);
+    for(int s=1;s<=12;s++){
+      float th=float(s)/12.*PI;
+      float ph=L*cos(th)+tw*L*0.18*sin(th*2.+fk*2.1+sd);
+      float rh=1.+H*sin(th)*(1.+0.14*sin(th*3.+fk*1.7+sd))+tw*H*0.08*sin(th*5.+fk*2.9);
+      vec2 q1=(u*cos(ph)+tn*sin(ph))*rh;
+      vec2 sg=segD(p,q0,q1);
+      if(sg.x<dm){ dm=sg.x; tm=(float(s)-1.+sg.y)/12.*PI; }
+      q0=q1;
+    }
+    float ww=wid*(0.55+0.9*sin(tm));
+    float along=0.6+0.4*snoise(vec3(tm*5.,fk*3.1+sd,uTime*0.03));     // knots and gaps along the strand
+    acc+=exp(-pow(dm/ww,2.))*along*(1.-0.22*fk);
+  }
+  return acc;
+}
+// loops of hot gas over the active regions (bright when a region flares), prominences of cooler gas held up by
+// magnetic fields at the edge, and, after the biggest flares, a prominence that erupts and climbs away
 vec3 activity(vec2 p,float r2){
   vec3 em=vec3(0.); float onDisc=step(r2,1.); float pr=sqrt(r2);
-  float w=max(0.004,1.4/uR);
+  float w=max(0.0025,1.1/uR);
+  vec3 loopC=vec3(1.,0.52,0.1)*0.5, flareC=vec3(1.,0.8,0.42);
   for(int i=0;i<9;i++){
     vec3 c,e,h; region(i,c,e,h);
     vec3 cv=c*uM, ev=e*uM;                       // into view space
-    if(cv.z<-0.5) continue;                      // well round the far side: nothing shows over the limb
-    // a coronal mass ejection: a bubble of gas thrown off after a big flare near the limb
+    if(cv.z<-0.5) continue;                      // well round the far side: nothing shows over the edge
     float t=flareT(h);
-    if(h.y>0.55&&t<14.&&abs(cv.z)<0.45&&onDisc<0.5){
-      vec2 u=normalize(cv.xy); float v=t/14.;
-      // the bright leading edge of the bubble (its sides and back are too faint to see), and the core behind it
-      vec2 bc=u*(1.0+v*0.9); float br=0.05+v*0.5; vec2 q=p-bc; float lq=length(q);
-      float front=smoothstep(-0.1,0.75,dot(q/max(lq,1e-4),u));
-      float fz=0.6+0.4*snoise(vec3(q*14./(0.3+v),float(i)+t*0.1));
-      float rim=exp(-pow((lq-br)/(0.02+v*0.05),2.))*front*fz;
-      float core=exp(-pow(length(p-u*(1.0+v*0.55))/(0.03+v*0.12),2.))*0.6*fz;
-      em+=vec3(0.95,0.9,0.84)*(rim*0.5+core*0.35)*(1.-v)*(1.-v)*smoothstep(1.,1.05,pr);
+    // an eruptive prominence: a twisted arch of gas lifting off after a big flare near the edge.
+    // Some of it falls back; the rest leaves as a coronal mass ejection, about a billion tonnes
+    if(h.y>0.55&&t<24.&&abs(cv.z)<0.5&&onDisc<0.5){
+      float v=t/24.;
+      float A=arch(p,normalize(cv.xy),0.08+v*0.1,0.12+v*0.72,max(0.005,1.5/uR)*(2.+v*5.),1.,float(i));
+      em+=solCol(0.5)*A*1.4*(1.-v)*(1.-v)*smoothstep(0.,0.1,v+0.02);
     }
     float F=flareK(h), sz=(0.6+h.y*1.6)*D2R;
-    float reach=sz*4.+0.16;
-    if(length(p-cv.xy)>reach) continue;
+    float Hm=0.03+0.1*h.y*h.y;                   // the tallest loops reach about 90,000 km
+    if(length(p-cv.xy)>sz*3.+Hm+0.05) continue;
     if(onDisc>0.5&&(cv.z<0.||F<0.04)) continue;  // against the bright disc only a flaring arcade shows
-    for(int k=0;k<3;k++){
-      float L=sz*(1.6+float(k)*0.35), H=0.03+0.012*float(k)+0.03*h.y;
+    float knot=0.6+0.4*snoise(vec3(p*90.,float(i)+uTime*0.05));   // blobs of cooling gas sliding down: coronal rain
+    vec3 col=loopC*(1.-onDisc)+flareC*F;
+    for(int k=0;k<4;k++){
+      float fk=float(k), dm=9., tm=0.;
+      float L=sz*(1.25+fk*0.3), H=Hm*(0.55+0.2*fk)+0.008;
+      vec3 bn=cross(cv,ev)*(snoise(vec3(float(i),fk,7.))*0.35);
       vec3 q0=normalize(cv-ev*L);
-      for(int s=1;s<=9;s++){
-        float th=float(s)/9.*PI;
-        vec3 q1=normalize(cv+ev*cos(th)*L)*(1.+H*sin(th));
+      for(int s=1;s<=10;s++){
+        float th=float(s)/10.*PI;
+        vec3 q1=normalize(cv+ev*cos(th)*L+bn*sin(th)*L)*(1.+H*sin(th));
         vec2 sd=segD(p,q0.xy,q1.xy); float z=mix(q0.z,q1.z,sd.y);
-        float vis=onDisc>0.5?step(0.,z):1.;
-        float g=exp(-pow(sd.x/w,2.))*vis*smoothstep(0.,0.25,sin(th));   // fainter down at the footpoints
-        em+=g*(vec3(1.,0.72,0.42)*0.14*(1.-onDisc)+vec3(1.,0.9,0.72)*F*(0.9-0.25*float(k)));
+        if(onDisc>0.5&&z<0.) sd.x=9.;                                 // behind the Sun
+        if(sd.x<dm){ dm=sd.x; tm=(float(s)-1.+sd.y)/10.*PI; }
         q0=q1;
       }
+      em+=exp(-pow(dm/w,2.))*smoothstep(0.,0.3,sin(tm))*knot*(1.-0.15*fk)*col;
     }
   }
-  if(onDisc<0.5&&pr<1.25){
-    // six quiet prominences, arches of cooler gas at high latitudes, glowing red as in hydrogen-alpha photographs
-    for(int j=0;j<6;j++){
-      vec3 hh=hash3(vec3(float(j)*3.7+11.,uSeed.x,5.1));
-      float lat=(hh.x<0.5?1.:-1.)*(34.+hh.y*22.), lon=hh.z*360.;
-      vec3 c=normalize(vec3(cos(lat*D2R)*cos(lon*D2R),sin(lat*D2R),-cos(lat*D2R)*sin(lon*D2R)));
-      vec3 e=normalize(cross(vec3(0.,1.,0.),c)+vec3(0.,0.3,0.)*(hh.x-0.5));
-      vec3 cv=c*uM, ev=normalize(e*uM);
-      if(abs(cv.z)>0.55) continue;
-      float L=(6.+hh.y*7.)*D2R, H=0.07+0.08*hh.z;   // 50,000 to 100,000 km high
-      if(length(p-cv.xy)>L+H+0.08) continue;
-      float tex=0.5+0.5*snoise(vec3(p*70.,uTime*0.05+float(j)))*0.8+0.2*snoise(vec3(p*230.,float(j)));
-      for(int k=0;k<2;k++){                     // an arch and a lower one under it: a sheet of gas, seen edge-on
-        float Hk=H*(k==0?1.:0.55);
-        vec3 q0=normalize(cv-ev*L);
-        for(int s=1;s<=9;s++){
-          float th=float(s)/9.*PI;
-          float sag=1.+0.2*sin(th*3.+hh.x*6.+float(k));    // the top of a prominence is lumpy, not a clean arch
-          vec3 q1=normalize(cv+ev*cos(th)*L)*(1.+Hk*sin(th)*sag);
-          vec2 sd=segD(p,q0.xy,q1.xy);
-          float ww=w*(3.5+3.*sin(th));
-          em+=vec3(1.,0.26,0.3)*exp(-pow(sd.x/ww,2.))*1.1*tex;
-          q0=q1;
-        }
+  if(onDisc<0.5&&pr<1.3){
+    // quiet prominences: the filaments on the disc, seen side on as the Sun's turning carries them over the edge
+    float a=atan(p.y,p.x), hg=pr-1.;
+    for(int j=0;j<9;j++){
+      vec3 hh=hash3(vec3(float(j)*5.31+2.,uSeed.z,8.9));
+      vec3 c=LL((hh.x<0.5?1.:-1.)*(12.+hh.y*48.),hh.z*360.+float(j)*40.);
+      vec3 cv=c*uM;
+      float vis=1.-smoothstep(0.2,0.55,abs(cv.z));
+      if(vis<0.01) continue;
+      float a0=atan(cv.y,cv.x), da=mod(a-a0+PI,2.*PI)-PI;
+      float wA=(4.+hh.y*9.)*D2R, Hp=0.045+0.1*hh.z;            // 30,000 to 100,000 km high
+      if(abs(da)>wA*1.25||hg>Hp*1.6) continue;
+      vec2 u=vec2(cos(a0),sin(a0));
+      float tex=0.5+0.5*snoise(vec3(a*260.,hg*30.,float(j)*3.+uTime*0.02));   // threads, mostly upright
+      float I;
+      if(hh.x>0.62){
+        // some hang as arches, with dark gaps under them
+        I=arch(p,u,wA,Hp,max(0.003,1.5/uR)*(2.5+hh.z*3.),0.7,float(j))*0.75;
+      } else {
+        // most stand like hedgerows or flames, ragged on top
+        float xa=da/wA, prof=sqrt(max(0.,1.-xa*xa));
+        float top=Hp*prof*(0.65+0.45*snoise(vec3(xa*3.5,float(j),uTime*0.01)));
+        I=(1.-smoothstep(top*0.45,top,hg))*smoothstep(0.,0.15,prof);
       }
+      I*=(0.35+0.65*tex)*vis;
+      em+=solCol(0.38+0.4*I)*I*1.5;
     }
   }
   return em;
@@ -1256,48 +1310,47 @@ void main(){
   vec2 p=(gl_FragCoord.xy-uC)/uR;
   float r2=dot(p,p);
   if(uOpt.x>2.5){
-    // a star: it shines by itself. Darker and redder towards the edge, where we see higher, cooler gas (limb darkening);
-    // past the edge a thin red rim (the chromosphere) and the pearly corona, drawn out in streamers
+    // a star: it shines by itself. Shown as solar telescopes picture it, in the light of hot helium or hydrogen:
+    // the chromosphere, a brighter edge, a fringe of spicules and the prominences standing off it
     vec3 sc=vec3(0.); float sa=0.;
     if(r2<1.){
-      vec3 n=vec3(p,sqrt(1.-r2));
-      vec4 s=texture2D(uTex,uvOf(uM*n));
-      float mu=n.z;
-      // seen through a solar filter, as in the photographs: golden in the middle, orange-red and much darker at the edge
-      vec3 limb=1.-vec3(0.5,0.68,0.88)*(1.-pow(mu,0.7));
-      float boil=0.94+0.06*sin(uTime*0.9+s.a*40.);                 // the granules come and go in minutes
-      sc=s.rgb*vec3(1.,0.8,0.5)*limb*boil*0.98; sa=1.;
-      // faculae: bright patches round the active regions, easiest to see near the limb; and the flares themselves,
-      // two bright ribbons either side of the line between a group's spots, with a white flash at the peak
-      vec3 b=uM*n; float fac=0., fl=0.;
+      vec3 n=vec3(p,sqrt(1.-r2)); float mu=n.z; vec3 b=uM*n;
+      vec4 s=texture2D(uTex,uvOf(b));
+      float I=s.r;
+      float zk=clamp(uR/350.,0.,1.);                                 // finer grain once it is big enough to see
+      I+=(snoise(b*300.+vec3(0.,0.,uTime*0.03))*0.06+snoise(b*700.+vec3(uTime*0.05,0.,0.))*0.04)*zk;
+      I*=0.95+0.05*sin(uTime*0.9+s.a*40.);                           // the chromosphere changes from minute to minute
+      I*=0.86+0.42*pow(1.-mu,2.5);                                   // brighter towards the edge: we look through more hot gas
+      // flares: two bright ribbons either side of the line between a group's spots, and a white flash at the peak
+      float fl=0.;
       for(int i=0;i<9;i++){
         vec3 c,e,h; region(i,c,e,h);
-        float sz=0.6+h.y*1.6, dd=acos(clamp(dot(b,c),-1.,1.))/D2R;
-        if(dd>sz*7.) continue;
-        fac+=exp(-pow(dd/(sz*3.2),2.))*(0.6+0.4*snoise(b*34.+float(i)));
         float F=flareK(h); if(F<0.01) continue;
+        float sz=0.6+h.y*1.6, dd=acos(clamp(dot(b,c),-1.,1.))/D2R;
+        if(dd>sz*5.) continue;
         vec3 u=cross(c,e), d=b-c; float x=dot(d,e)/D2R, y=dot(d,u)/D2R;
         float ns=snoise(b*70.+float(i)+uTime*0.2)*0.45;
-        float rib=exp(-pow((abs(y)-0.75*sz)/(0.22*sz)+ns,2.))*exp(-pow(x/(2.4*sz),4.));
-        fl+=F*(rib+exp(-(x*x+y*y)/(sz*sz*0.7))*0.7*F);
+        float rib=exp(-pow((abs(y)-0.75*sz)/(0.25*sz)+ns,2.))*exp(-pow(x/(2.6*sz),4.));
+        fl+=F*(rib+exp(-(x*x+y*y)/(sz*sz*0.9))*0.9*F);
       }
-      sc*=1.+fac*0.4*pow(1.-mu,1.5);
-      sc+=vec3(1.,0.96,0.88)*fl*1.5;
-      sc+=activity(p,r2);
+      I+=fl*1.2;
+      sc=solCol(I)+vec3(1.,0.55,0.15)*exp(-(1.-sqrt(r2))*uR/1.3)*0.3;   // and a thin bright rim at the very edge
+      sc+=activity(p,r2); sa=1.;
     } else {
-      float r=sqrt(r2), h=r-1.;
-      float a=atan(p.y,p.x);
-      float dr=uTime*0.004;                                           // the streamers shift slowly as the Sun turns
-      float st=0.55+0.45*vn(a*3.2+uOpt.y*7.+dr)*vn(a*7.+2.-dr)+0.35*pow(vn(a*11.+5.+dr*2.),3.);
-      float cor=exp(-h*7.)*0.55+exp(-h*2.4)*0.22*st+exp(-h*0.9)*0.05*st;
-      // the chromosphere's edge is a fringe of spicules, jets of gas a few thousand km high
-      float spk=pow(vn(a*170.+uTime*0.12),2.)*0.65+0.35*vn(a*61.-uTime*0.07);
-      float chrom=exp(-h*uR/(2.2+6.*spk))*0.65;
-      sc=uAtm*cor+vec3(1.,0.42,0.32)*chrom*step(h,0.06);
+      float r=sqrt(r2), h=r-1., a=atan(p.y,p.x);
+      // spicules: jets of gas 5,000 to 10,000 km tall all round the edge, like grass
+      float sp=0.55*pow(vn(a*240.+uTime*0.1),3.)+0.3*vn(a*90.-uTime*0.05)+0.15*vn(a*600.);
+      float hs=max(0.007+0.014*sp,1.3/uR);
+      float spic=(1.-smoothstep(0.,hs,h))*(0.55+0.45*vn(a*900.+h*uR*0.3));
+      // above them the faint red glow of the low corona, and its streamers further out, turning slowly with the Sun
+      float dr=uTime*0.004;
+      float st=0.55+0.45*vn(a*3.2+dr)*vn(a*7.+2.-dr)+0.35*pow(vn(a*11.+5.+dr*2.),3.);
+      float glow=exp(-h*14.)*0.4+exp(-h*4.)*0.08*st+exp(-h*1.2)*0.022*st;
+      sc=solCol(0.6+0.32*sp)*spic+vec3(0.62,0.12,0.01)*glow;
       sc+=activity(p,r2);
       sc*=1.-smoothstep(uAtmTh*0.7,uAtmTh,h);
     }
-    gl_FragColor=vec4(sc*uExpo*uLc,sa)*uFade;
+    gl_FragColor=vec4(sc*uExpo,sa)*uFade;
     return;
   }
   vec4 ring=vec4(0.); float rz=-9.;

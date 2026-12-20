@@ -25,7 +25,7 @@ export const LOOK = {
   tritao:   { mode: 1, bump: 0.8, seed: [9.9, 2.7, 3.6] },
   plutao:   { atm: [0.42, 0.62, 1.0], atmStr: 0.3, atmTh: 0.06, mode: 1, bump: 1.3, seed: [1.1, 4.4, 8.6] },
   // the Sun: it shines by itself (mode 3); its thin outer air, the corona, glows past the edge
-  sol:      { mode: 3, atm: [1.0, 0.86, 0.66], atmStr: 1, atmTh: 1.4, seed: [2.9, 6.7, 4.3] },
+  sol:      { mode: 3, atm: [1.0, 0.45, 0.12], atmStr: 1, atmTh: 1.4, seed: [2.9, 6.7, 4.3] },
   // Volume II: artist's impressions
   proxb:    { lock: 1, atm: [0.75, 0.7, 0.66], atmStr: 0.45, atmTh: 0.035, mode: 0, bump: 0.7, seed: [2.4, 6.3, 1.7] },
   barnb:    { mode: 1, bump: 2.0, seed: [5.6, 1.2, 8.3] },
@@ -37,7 +37,7 @@ export const BODY_COLOR = {
   terra: [0.2, 0.35, 0.6], lua: [0.55, 0.55, 0.55], venus: [0.9, 0.85, 0.7], marte: [0.75, 0.45, 0.3], mercurio: [0.55, 0.52, 0.5],
   ceres: [0.3, 0.3, 0.3], jupiter: [0.8, 0.7, 0.55], io: [0.85, 0.75, 0.4], europa: [0.8, 0.75, 0.65], ganimedes: [0.5, 0.47, 0.42],
   calisto: [0.3, 0.27, 0.24], saturno: [0.85, 0.76, 0.58], tita: [0.85, 0.6, 0.28], encelado: [0.95, 0.95, 0.96], urano: [0.65, 0.85, 0.88],
-  miranda: [0.6, 0.6, 0.6], neptuno: [0.38, 0.56, 0.84], tritao: [0.8, 0.75, 0.7], plutao: [0.78, 0.65, 0.52], sol: [1, 0.86, 0.62],
+  miranda: [0.6, 0.6, 0.6], neptuno: [0.38, 0.56, 0.84], tritao: [0.8, 0.75, 0.7], plutao: [0.78, 0.65, 0.52], sol: [1, 0.5, 0.14],
   proxb: [0.55, 0.5, 0.5], barnb: [0.35, 0.3, 0.28], epserib: [0.75, 0.68, 0.58], tauf: [0.75, 0.8, 0.85], trap1e: [0.35, 0.45, 0.55]
 };
 

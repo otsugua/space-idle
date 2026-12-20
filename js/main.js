@@ -2022,7 +2022,7 @@ function drawChartWorlds() {
   for (const b of MAP.shown()) {
     if (b.R < 0.6) continue;
     const v = VIEW[b.id] || { a0: 0 }, mini = !(R.readyFull && R.readyFull(b.id));
-    if (b.id === 'sol') R.drawSun(b.x, b.y, 1, b.R * 0.9, 0.5, [1, 0.86, 0.66]);
+    if (b.id === 'sol') R.drawSun(b.x, b.y, 1, b.R * 0.8, 0.4, [1, 0.5, 0.14]);
     // a touch of light on the night side, so a world seen against the Sun still shows its face on the chart
     R.drawBody(b.id, b.x, b.y, b.R, { spin: v.a0 + tt * 0.05 * (BODIES[b.id].spin || 1), L: b.L, B: b.B, expo: 1.0, mini, amb: 0.07 });
   }
@@ -2049,7 +2049,7 @@ function render() {
         R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
         const Lv = M3.mv(M3.tr(V), VIEW_L), vl = lightOf(view.id), sa = vl.au;
-        if (view.id === 'sol') { const r = view.R * view.zoom; R.drawSun(view.x, view.y, 1, r * 0.5, 0.3, [1, 0.86, 0.66]); }
+        if (view.id === 'sol') { const r = view.R * view.zoom; R.drawSun(view.x, view.y, 1, r * 0.4, 0.16, [1, 0.42, 0.1]); }
         else if (Lv[2] < -0.02 && !vl.none) {
           const k = cam.f / -Lv[2];
           R.drawSun(view.x + Lv[0] * k, view.y - Lv[1] * k, vl.disk * M, (26 + 70 / Math.sqrt(sa)) * uiScale(), clamp(1.25 / Math.sqrt(sa), 0.12, 1.5), vl.col);
@@ -2084,7 +2084,7 @@ function render() {
     const Lr = M3.mv(CV.rel, L), shown = shownPoses();
     // at the Sun, the star is the world ahead of the ship: its glare sits behind the disc
     const solP = mapOpen ? null : shown.find(p => p.id === 'sol');
-    if (solP) R.drawSun(solP.x, solP.y, 1, solP.R * 0.55, 0.42, [1, 0.86, 0.66]);
+    if (solP) R.drawSun(solP.x, solP.y, 1, solP.R * 0.45, 0.24, [1, 0.42, 0.1]);
     if (!mapOpen && !solP && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], disk, (26 + 70 / Math.sqrt(au)) * uiScale(), clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e), (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
     const vl = moving ? lightOf(view.id) : null;
     if (moving && Lv[2] < -0.02 && !vl.none) {
