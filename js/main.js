@@ -405,7 +405,10 @@ function homeAngle() {
 function mapFit() {
   const wide = W > 760 && W > H, gt = parseFloat(getComputedStyle(document.body).getPropertyValue('--gt')) || 12;
   let X = W / 2, Y = H / 2;
-  if (wide) { X = W * 0.4; Y = (gt + 46 + H) / 2; }
+  if (wide) {   // the middle of the free space left of the sidebar
+    const r = $('sheetMap').getBoundingClientRect(), gx = parseFloat(getComputedStyle(document.body).getPropertyValue('--gx')) || 16;
+    X = r.width > 0 ? (gx + r.left) / 2 : W * 0.4; Y = (gt + 46 + H) / 2;
+  }
   else { const r = $('sheetMap').getBoundingClientRect(), top = $('mapBar').getBoundingClientRect().bottom + 6; Y = (top + Math.max(top + 80, r.top)) / 2; }
   MAP.view.offX = W / 2 - X; MAP.view.offY = H / 2 - Y;
   const c = $('sheetMap').getBoundingClientRect(); MAP.view.avoid = [c.left - 50, c.top - 8, c.right + 50, c.bottom];

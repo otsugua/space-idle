@@ -666,9 +666,11 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
 
 /* the 3D chart */
 #mapLab{position:fixed;inset:0;pointer-events:none;z-index:2;overflow:hidden;display:none;clip-path:inset(calc(var(--gt) + 46px) 0 0 0)}
-/* the map card: small, beside the chosen world, instead of a list down the side */
+/* the map card: a sidebar on the right on wide screens (a sheet from the bottom on phones); the chart fills the rest */
 @media (min-width:761px) and (min-aspect-ratio:1/1){
-  body.map3d #sheetMap{left:calc(40% + 74px);right:auto;top:max(calc(var(--gt) + 58px),calc(50% - 150px));bottom:auto;width:min(330px,calc(60% - 100px - var(--gr)));max-height:calc(100% - max(calc(var(--gt) + 58px),calc(50% - 150px)) - var(--gb));padding:16px 18px 14px}
+  body.map3d #mapList{display:flex;flex-direction:column;flex:1 0 auto}
+  body.map3d #mapList>details.about{margin-top:auto}
+  body.map3d #mapList>:nth-last-child(2){margin-bottom:14px}
 }
 body.map3d #sheetMap .ph{margin-bottom:2px}
 body.map3d #sheetMap .pt{font-size:26px}
