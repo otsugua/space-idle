@@ -206,25 +206,12 @@ let L = norm([-0.8, 0.45, 0.3]);
 let fx = { shake: 0, flash: 0 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
 const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, tab: 'mods', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
 
-// Opened from the Home Screen the game always fills the screen, but iPadOS and iOS can hand the page a viewport one
-// status bar too short (worst when it opens in landscape), which left a strip along the bottom. There, trust the screen
+// Opened from the Home Screen or in a browser tab (shown in Settings, to help with screen problems)
 const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
-if (STANDALONE) document.documentElement.classList.add('pwa');
-function viewSize() {
-  const w = innerWidth, h = innerHeight;
-  if (!STANDALONE) return [w, h];
-  const sw = screen.width, sh = screen.height, land = w > h;
-  const fullW = land ? Math.max(sw, sh) : Math.min(sw, sh), fullH = land ? Math.min(sw, sh) : Math.max(sw, sh);
-  // only when the page is as wide as the screen (not in Split View or a Stage Manager window) and only a bar short
-  if (Math.abs(w - fullW) <= 2 && h < fullH && fullH - h <= 80) return [w, fullH];
-  return [w, h];
-}
+const viewSize = () => [innerWidth, innerHeight];
 function refit() { const [w, h] = viewSize(); if (w !== W || h !== H || Math.min(devicePixelRatio || 1, 2) !== DPR) resize(); }
 function resize() {
   [W, H] = viewSize();
-  const de = document.documentElement.style;
-  de.setProperty('--app-w', W + 'px'); de.setProperty('--app-h', H + 'px');
-  de.setProperty('--fix-b', Math.max(0, H - innerHeight) + 'px');   // the buttons stay where they could be seen before
   $('gl').style.width = W + 'px'; $('gl').style.height = H + 'px';   // the picture keeps its true shape: round worlds stay round
   DPR = Math.min(devicePixelRatio || 1, 2);
   Q = Math.min(DPR, qMax);
@@ -3611,6 +3598,7 @@ function renderSettings() {
   { const b = $('swGfx'), lv = gfxLevel(); b.textContent = gfxAuto() ? 'AUTO' : GFX_NAMES[lv].toUpperCase(); $('gfxNote').textContent = (gfxAuto() ? 'Now: ' : '') + GFX_NAMES[lv] + ['. Fastest.', '. Shadows and light from the world ahead.', '. Plus surface detail and shading in the corners.', '. Plus glow from engines and lights.'][lv]; }
   $('vibeNote').textContent = canVibe ? 'Short pulses when you catch an asteroid, upgrade, depart or arrive.' : "This browser doesn't allow vibration (browsers on iPhone and iPad never do).";
   showPlayed();
+  $('scrNote').textContent = `${STANDALONE ? 'Home Screen app' : 'In the browser'} · page ${innerWidth} × ${innerHeight} · screen ${screen.width} × ${screen.height}`;
   $('setStats').textContent = `Mission ${pad2(S.mission || 1)} · day ${nf(Math.floor(missionDay()) + 1, 0)} · ${plur(S.visited.length - 1, 'world')} visited · ${plur(S.caught, 'object')} caught.`;
 }
 $('swMusic').onclick = () => { S.music = !S.music; applySound(); renderSettings(); radioTick(); save(); };
