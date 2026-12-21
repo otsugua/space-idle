@@ -58,6 +58,17 @@ vec3 tone(vec3 col){
 }
 `;
 
+// the sky direction of each traced ray, kept to 16 bits a component in an ordinary 8-bit texture (octahedral map)
+const DIRS = `
+vec2 octE(vec3 n){ n/=abs(n.x)+abs(n.y)+abs(n.z); vec2 p=n.xy; if(n.z<0.) p=(1.-abs(p.yx))*vec2(p.x>=0.?1.:-1.,p.y>=0.?1.:-1.); return p*0.5+0.5; }
+vec4 encDir(vec3 d){ vec2 p=floor(clamp(octE(d),0.,1.)*65535.+0.5); vec2 hi=floor(p/256.); return vec4(hi.x,p.x-hi.x*256.,hi.y,p.y-hi.y*256.)/255.; }
+vec3 decDir(vec4 e){
+  vec4 q=floor(e*255.+0.5); vec2 p=(q.xz*256.+q.yw)/65535.*2.-1.;
+  vec3 n=vec3(p,1.-abs(p.x)-abs(p.y)); if(n.z<0.) n.xy=(1.-abs(n.yx))*vec2(n.x>=0.?1.:-1.,n.y>=0.?1.:-1.);
+  return normalize(n);
+}
+`;
+
 export const HOLE_FS = COMMON + `
 void main(){
   vec3 w=rayAt(gl_FragCoord.xy/uS);
@@ -133,6 +144,14 @@ void main(){
   gl_FragColor=vec4(sky*tr+tone(col),1.);
 }`;
 
+// where the device can write two pictures at once: the traced pass keeps the glowing gas, how much sky shows through,
+// and where that sky is; the full-size pass then looks the sky up for every pixel, so the stars stay sharp
+export const HOLE_FS2 = '#extension GL_EXT_draw_buffers : require\n' + COMMON.replace('vec3 bbody', DIRS + 'vec3 bbody') + HOLE_FS.slice(COMMON.length)
+  .replace('gl_FragColor=vec4(0.,0.,0.,1.); return;', 'gl_FragData[0]=vec4(0.,0.,0.,1.); gl_FragData[1]=encDir(weak(uPos,w)); return;')
+  .replace(`  vec3 sky=hit?vec3(0.):skyAt(normalize(vel));
+  gl_FragColor=vec4(sky*tr+tone(col),1.);`, `  gl_FragData[0]=vec4(tone(col),hit?0.:tr);
+  gl_FragData[1]=encDir(normalize(vel));`);
+
 export const HOLE_MIX_FS = COMMON + `
 void main(){
   vec3 w=rayAt(gl_FragCoord.xy);
@@ -140,5 +159,43 @@ void main(){
   vec3 far=skyAt(weak(uPos,w));
   if(dot(uPos,w)>0.||b>=uQ.z+2.){ gl_FragColor=vec4(far,1.); return; }
   vec3 near=texture2D(uLens,gl_FragCoord.xy*uS/uLensRes).rgb;
+  gl_FragColor=vec4(mix(near,far,clamp((b-uQ.z)*0.5,0.,1.)),1.);
+}`;
+
+export const HOLE_MIX_FS2 = COMMON + DIRS + `
+uniform sampler2D uLensD;
+void main(){
+  vec3 w=rayAt(gl_FragCoord.xy);
+  float b=length(cross(uPos,w));
+  vec3 far=skyAt(weak(uPos,w));
+  if(dot(uPos,w)>0.||b>=uQ.z+2.){ gl_FragColor=vec4(far,1.); return; }
+  // the four traced rays round this pixel: their gas blended as usual; their sky directions blended where they agree,
+  // so a star falls where it should between them; where they don't (the thin rings of light that went round the hole) their skies are
+  vec2 tp=gl_FragCoord.xy*uS-0.5, i0=floor(tp), f=tp-i0;
+  vec3 em=vec3(0.), dsum=vec3(0.), sk=vec3(0.); float sw=0.;
+  vec3 dd[4]; float kk[4];
+  for(int j=0;j<4;j++){
+    vec2 o=vec2(mod(float(j),2.),floor(float(j)/2.));
+    vec2 uv=(i0+o+0.5)/uLensRes;
+    vec4 E=texture2D(uLens,uv);
+    float k=(o.x>0.5?f.x:1.-f.x)*(o.y>0.5?f.y:1.-f.y);
+    vec3 d=decDir(texture2D(uLensD,uv));
+    em+=E.rgb*k; float ka=k*E.a; sw+=ka; dsum+=d*ka; dd[j]=d; kk[j]=ka;
+  }
+  vec3 sky=vec3(0.);
+  if(sw>1e-4){
+    if(length(dsum)/sw>0.9998) sky=skyAt(normalize(dsum));
+    else { for(int j=0;j<4;j++) if(kk[j]>0.) sky+=skyAt(dd[j])*kk[j]; sky/=sw; }
+  }
+  // the gas again with a sharper (Catmull-Rom) filter: nine reads of the smoothly filtered picture instead of the plain blend
+  {
+    vec2 w0=f*(-0.5+f*(1.-0.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(0.5+f*(2.-1.5*f)), w3=f*f*(-0.5+0.5*f);
+    vec2 w12=w1+w2, t0=(i0-0.5)/uLensRes, t3=(i0+2.5)/uLensRes, t12=(i0+0.5+w2/w12)/uLensRes;
+    vec3 c=(texture2D(uLens,vec2(t0.x,t0.y)).rgb*w0.x+texture2D(uLens,vec2(t12.x,t0.y)).rgb*w12.x+texture2D(uLens,vec2(t3.x,t0.y)).rgb*w3.x)*w0.y
+          +(texture2D(uLens,vec2(t0.x,t12.y)).rgb*w0.x+texture2D(uLens,vec2(t12.x,t12.y)).rgb*w12.x+texture2D(uLens,vec2(t3.x,t12.y)).rgb*w3.x)*w12.y
+          +(texture2D(uLens,vec2(t0.x,t3.y)).rgb*w0.x+texture2D(uLens,vec2(t12.x,t3.y)).rgb*w12.x+texture2D(uLens,vec2(t3.x,t3.y)).rgb*w3.x)*w3.y;
+    em=max(c,vec3(0.));
+  }
+  vec3 near=em+sky*sw;
   gl_FragColor=vec4(mix(near,far,clamp((b-uQ.z)*0.5,0.,1.)),1.);
 }`;

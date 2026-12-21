@@ -235,7 +235,7 @@ function applyUI() {
   if (MAP && !$('sheetMap').hidden) mapBuild();
 }
 // the hangar ship as a wireframe in the dark interfaces (does nothing when nothing changed but the colour)
-function wireShip() { const u = UI_STYLE[uiName()]; if (G && G.wire) G.wire(!!(hang.open && u.wire && hang.tab !== 'paint'), u.wire && u.wire[0], u.wire && u.wire[1]); }
+function wireShip() { if (G && G.wire) G.wire(false); }   // the hangar shows the ship as it is, in every interface
 F.initFG(fgc);
 let W = 1, H = 1, DPR = 1, Q = 1, qMax = 2, t = 0;
 let ship = null; // the 3D ship's measurements: harpoon tips, engines, labelled points, bounding box (metres)
@@ -1843,10 +1843,12 @@ const holeOn = () => !!(R && R.holeOK && R.holeOK());
 const canView = id => !!(LOOK[id] || (holeOf(id) && holeOn()));
 // how finely the light is traced, by graphics level: step scale, most steps, octaves of gas texture, traced pixels, sky atlas size.
 // A slow device steps this down by itself before anything else in the picture (frame())
-const HOLE_Q = [[2, 150, 1, 0.16e6, 384], [1.6, 220, 2, 0.28e6, 512], [1.25, 300, 2, 0.5e6, 640], [1, 420, 3, 0.85e6, 768]];
-let holeLv = 3, holeSeen = 0;
-try { const v = localStorage.getItem('si-hole-auto'); if (v != null && +v >= 0 && +v <= 3) holeLv = +v; } catch (e) { }
-const holeLevel = () => Math.min(gfxLevel(), holeLv);
+const HOLE_Q = [[1.8, 170, 1, 0.22e6, 512], [1.5, 240, 2, 0.4e6, 640], [1.2, 320, 3, 0.65e6, 768], [1, 420, 3, 1.0e6, 768]];
+// the level is found again in each session, from the frame rate (it used to be kept, and only ever went down)
+let holeLv = 3, holeSeen = 0, holeFast = 0, holeUps = 0;
+try { localStorage.removeItem('si-hole-auto'); } catch (e) { }
+// a graphics level the player chose limits it; one the game lowered by itself for the planets does not
+const holeLevel = () => gfxAuto() ? holeLv : Math.min(gfxLevel(), holeLv);
 const FACES = [ // rows: right, up, back, for cameras looking along +x, -x, +y, -y, +z, -z
   [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
   [[1, 0, 0], [0, 0, 1], [0, -1, 0]], [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
@@ -1907,7 +1909,7 @@ function holeDraw(cam, sA, id, o) {
   }
   const px = R.size ? R.size() : [W, H];
   R.drawHole(cam, { pos: vsc(A, -D), n, e1, diskG: disc, diskL: h.light || [6000, 1, 3, 1], t: T, spot, tanA: th, far: Math.max(3 * D, 120),
-    rot: M3.mul(Wn, M3.tr(HK.W0)), q: [q[0], q[1], h.disc ? Math.max(disc[1] * 1.2 + 2, 12) : 14, q[2]], scale: Math.sqrt(q[3] / Math.max(1, px[0] * px[1])) });
+    rot: M3.mul(Wn, M3.tr(HK.W0)), q: [q[0], q[1], h.disc ? Math.max(disc[1] * 1.2 + 2, 12) : 14, q[2]], budget: q[3], scale: Math.sqrt(q[3] / Math.max(1, px[0] * px[1])) });
   holeSeen = t;
 }
 // on the game screen: straight ahead of the ship, like the planets; the disc lies level, tipped a little towards the camera
@@ -2354,11 +2356,16 @@ function frame(now) {
   try { update(dt); render(); } catch (e) { console.error(e); }
   // keep the frame rate up: render the planets at a lower resolution if frames are slow
   slow = dt > 0.03 ? slow + dt : Math.max(0, slow - dt * 0.5);
+  // beside a black hole: frames that stay quick for a while earn the finer level back (a few times a session at most)
+  if (t - holeSeen < 0.5 && raw > 0) {
+    holeFast = raw < 0.0185 ? holeFast + raw : Math.max(0, holeFast - raw * 2);
+    if (holeFast > 6 && holeLv < 3 && holeUps < 3) { holeLv++; holeUps++; holeFast = 0; slow = 0; }
+  }
   if (slow > 3) {
     // first the glow, then the resolution, then the fine detail
     const g = G ? G.gfx() : 0, drop = n => { G.setGfx(n); try { localStorage.setItem('si-gfx-auto', n); } catch (e) { } };
     // beside a black hole it is the traced light that costs: make that coarser first, and leave the rest of the picture alone
-    if (t - holeSeen < 0.5 && holeLevel() > 0) { holeLv = holeLevel() - 1; try { localStorage.setItem('si-hole-auto', holeLv); } catch (e) { } }
+    if (t - holeSeen < 0.5 && holeLevel() > 0) { holeLv = holeLevel() - 1; holeFast = 0; }
     else if (gfxAuto() && g > 2) drop(2);
     else if (Q > 1) { qMax = QSTEPS.find(q => q < Q) || 1; resize(); }
     else if (gfxAuto() && g > 1) drop(1);

@@ -756,7 +756,7 @@ html[data-dark] #uiFrame{display:block}
 #uiGrid{position:absolute;left:0;top:0;bottom:0;right:calc(var(--pw) + 26px);display:none;
   background:linear-gradient(rgba(var(--cream-rgb),.11) 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,rgba(var(--cream-rgb),.11) 1px,transparent 1px) 0 0/40px 40px;
   -webkit-mask:radial-gradient(ellipse at 50% 55%,#000 30%,transparent 75%);mask:radial-gradient(ellipse at 50% 55%,#000 30%,transparent 75%)}
-body.hangar #uiGrid{display:block}
+body.hangar #uiGrid{display:none}
 body.nohud #uiFrame,body.over #uiFrame,body.travel:not(.peek) #uiFrame i:nth-child(n+3){opacity:0}
 /* the two dialogs (a new mission, the welcome back) and the card's outline button: dark glass, as the cards are */
 html[data-dark] #confirm .in,html[data-dark] #away .in{background:rgba(var(--ink-rgb),.96);color:var(--cream);border:1px solid rgba(var(--cream-rgb),.5);box-shadow:0 0 24px rgba(var(--cream-rgb),.16)}
