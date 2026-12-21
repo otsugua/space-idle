@@ -691,15 +691,26 @@ vec2 tang(vec2 c){
 vec3 neb(vec2 c,float rad,vec3 ca,vec3 cb,float seed,float inten){
   vec2 q=tang(c)/rad; float r=length(q);
   if(r>2.3) return vec3(0.);
-  vec3 P=vec3(q*1.1,seed);
-  float w=fbm3(P*0.7);
-  float n=fbm(P+vec3(w*1.3,w,0.));
-  float shape=max(0.,exp(-r*r*1.1)*(0.5+0.9*n));
-  float fil=pow(1.-abs(fbm3(P*2.1+w*1.5)),5.)*exp(-r*r*0.9);
-  vec3 col=mix(ca,cb,smoothstep(-0.45,0.5,fbm3(P*1.4+7.)+r*0.2));
-  float dust=smoothstep(0.08,0.5,fbm3(P*1.7+19.)+w*0.3)*exp(-r*r*0.6);
-  float core=exp(-r*r*7.)*0.5;
-  return (col*(shape*0.75+fil*0.7)+mix(cb,vec3(1.),0.5)*core)*inten*(1.-dust*0.8);
+  vec3 P=vec3(q,seed);
+  // bend only the big shapes: bending the fine grain too turns it into contour lines
+  float a=fbm3(P*0.55), b=fbm3(P*0.55+31.);
+  vec3 W=P+vec3(a,b,0.)*0.6;
+  float big=fbm3(W*0.85), fine=fbm(P*2.3+vec3(b,a,0.)*0.3+5.);
+  float body=smoothstep(-0.5,0.85,big+fine*0.38-r*0.3)*exp(-r*r*0.55);
+  float fil=pow(1.-abs(fbm3(W*1.25+13.)+fine*0.12),7.)*exp(-r*r*0.8);
+  float dust=smoothstep(0.02,0.5,fbm3(W*1.15+19.)+fine*0.3)*exp(-r*r*0.45);
+  vec3 col=mix(cb,ca,smoothstep(-0.35,0.45,big*0.7+r*0.45-0.1+fine*0.2));
+  float core=exp(-r*r*5.)*(0.6+0.4*fine)*0.3;
+  return (col*(body*0.8+fil*0.28)+mix(cb,vec3(1.),0.35)*core)*inten*(1.-dust*0.82);
+}
+vec3 mcloud(vec2 c,float rad,float ang,float seed,float inten){
+  vec2 q=tang(c)/rad; float r=length(q);
+  if(r>2.6) return vec3(0.);
+  vec2 t=vec2(cos(ang)*q.x+sin(ang)*q.y,-sin(ang)*q.x+cos(ang)*q.y);
+  float n=fbm(vec3(q*1.8,seed));
+  float disc=exp(-r*r*1.3)*(0.6+0.55*n), bar=exp(-t.x*t.x*2.6-t.y*t.y*16.)*(0.8+0.3*n);
+  float knots=smoothstep(0.45,0.8,fbm3(vec3(q*4.5,seed+9.)))*exp(-r*r*1.1);
+  return (vec3(0.72,0.8,1.)*disc*0.55+vec3(1.,0.9,0.78)*bar*0.6+vec3(0.95,0.4,0.5)*knots*0.5)*inten;
 }
 vec3 galaxyQ(vec2 q,float ang,float tilt,float inten){
   if(dot(q,q)>6.) return vec3(0.);
@@ -733,11 +744,13 @@ vec3 milky(){
   float d=b/PI;
   float band=exp(-d*d/(w*w)); float halo=exp(-d*d/(w*w*9.));
   vec3 P=D;
-  float n1=fbm(P*1.8); float n2=fbm(P*5.+vec3(n1*1.5));
+  float n1=fbm(P*1.8); float nw=fbm3(P*1.8);
+  // only the broad shapes are bent; the fine grain is left straight, or it draws contour lines
+  float fg=fbm(P*21.+3.); float n2=fbm3(P*5.+vec3(nw*1.2))+fg*0.13;
   // brightest towards the centre, and in Cygnus and Carina where we look along the spiral arms
   float arm=0.85+0.2*cos(l)+0.3*exp(-pow((l-1.4)/0.32,2.))+0.25*exp(-pow((l+1.27)/0.3,2.));
-  float lum=band*(0.45+0.55*(n2*0.5+0.5))*(0.55+1.2*gc)*arm+halo*0.12*(0.6+0.4*n1);
-  float dust=smoothstep(0.,0.55,fbm(P*3.2+vec3(5.,1.,n1)))*exp(-d*d/(w*w*0.3));
+  float lum=band*(0.45+0.55*(n2*0.5+0.5))*(0.55+0.7*gc)*arm+halo*0.12*(0.6+0.4*n1);
+  float dust=smoothstep(0.,0.55,fbm3(P*3.2+vec3(5.,1.,nw))+fg*0.16)*exp(-d*d/(w*w*0.3));
   lum*=1.-0.9*dust;
   // the Great Rift, dust clouds that split the band from Cygnus to Sagittarius, and the Coalsack by the Southern Cross
   float rift=exp(-pow((b-0.035)/0.055,2.))*smoothstep(-0.55,-0.25,l)*(1.-smoothstep(1.3,1.6,l));
@@ -766,21 +779,13 @@ void main(){
   col+=neb(vec2(0.4372,0.3935),0.022,vec3(0.35,0.8,0.8),vec3(0.95,0.35,0.35),41.,0.35);   // Veil Nebula
   col+=neb(vec2(0.1939,0.5205),0.016,vec3(0.35,0.5,1.0),vec3(0.6,0.72,1.0),43.,0.38);   // Pleiades
   col+=neb(vec2(0.9411,0.5440),0.11,vec3(0.85,0.25,0.3),vec3(0.6,0.3,0.5),47.,0.18);   // Gum Nebula
-  col+=neb(vec2(0.9322,0.3370),0.04,vec3(0.86,0.86,0.95),vec3(0.95,0.82,0.75),53.,0.42);   // Large Magellanic Cloud
+  col+=mcloud(vec2(0.9322,0.3370),0.026,0.5,53.,0.5);   // Large Magellanic Cloud
   col+=neb(vec2(0.9323,0.3452),0.005,vec3(0.95,0.35,0.5),vec3(0.95,0.6,0.6),59.,0.5);   // Tarantula Nebula
-  col+=neb(vec2(0.9079,0.2277),0.024,vec3(0.86,0.86,0.95),vec3(0.95,0.85,0.8),61.,0.32);   // Small Magellanic Cloud
+  col+=mcloud(vec2(0.9079,0.2277),0.014,-0.8,61.,0.4);   // Small Magellanic Cloud
   col+=helix(vec2(0.3966,0.0817),0.008);   // Helix Nebula
   col+=galaxy(vec2(0.3054,0.4532),0.03,1.8017,0.32,0.9);   // Andromeda
   col+=galaxy(vec2(0.3049,0.4511),0.004,0.,0.8,0.5)+galaxy(vec2(0.3070,0.4543),0.005,2.1017,0.5,0.35);   // M32, M110
   col+=galaxy(vec2(0.2652,0.4308),0.01,1.3620,0.6,0.35);   // Triangulum
-  // faint background galaxies, scattered evenly over the sphere (fewer cells near the poles)
-  float row=floor(uv.y*28.);
-  float ncol=max(1.,floor(56.*cos((row+0.5)/28.*PI-PI*0.5)));
-  vec2 cell=vec2(floor(uv.x*ncol),row); vec3 hh=hash3(vec3(cell,4.));
-  if(hh.x>0.9){
-    vec2 cc=vec2((cell.x+0.3+hh.y*0.4)/ncol,(row+0.3+hh.z*0.4)/28.);
-    col+=galaxy(cc,0.0025+hh.y*0.003,hh.z*6.,0.3+0.6*hh.x,0.25+hh.z*0.2);
-  }
   gl_FragColor=vec4(col,1.);
 }`;
 
@@ -822,10 +827,24 @@ void main(){
     c=max(c+(c-a*0.25)*0.9,0.);
     float cl=length(s.xy);
     vec3 d=vec3(cl*cos(ang),cl*sin(ang),s.z);           // fixed to the sky, so it turns with it
-    float r1=1.-abs(snoise(d*150.)); float r2=1.-abs(snoise(d*420.+3.1));
-    float n=r1*r1*0.6+r2*r2*0.4*(1.-uDetK*0.8);
-    float l=dot(c,vec3(0.3,0.5,0.2));
-    c*=mix(1.,0.45+1.1*n,smoothstep(0.012,0.09,l)*0.6*(1.-uDetK*0.5));
+    float l=dot(c,vec3(0.3,0.5,0.2)), on=smoothstep(0.012,0.09,l);
+    if(uDetK<-0.5) c*=mix(1.,0.9+0.35*snoise(d*85.),on);    // the light levels: one octave is enough
+    else if(on>0.){
+      // billows of gas with thinner dust threads through them, down to the size of a pixel
+      float w1=snoise(d*38.+7.), w2=snoise(d*85.+w1*0.7);
+      float n=w2*0.42+snoise(d*190.+w2*0.8)*0.3+snoise(d*430.+w1)*0.17*uDetK+snoise(d*900.)*0.1*uDetK;
+      float dust=smoothstep(0.05,0.75,snoise(d*62.+vec3(w1*0.8,w2*0.5,3.))*0.6+n*0.55);
+      c*=mix(1.,exp(n*0.75)*(1.-0.42*dust),on);
+      c=mix(c,c*vec3(1.14,0.94,0.76),dust*on*0.6);          // light through dust turns redder
+    }
+    // the Milky Way is stars, too many and too faint to pick out one by one
+    float la=asin(clamp(s.z,-1.,1.)), K=360.;
+    float row=floor(la*K), nc=max(1.,floor(6.2832*cos((row+0.5)/K)*K));
+    vec2 gp=vec2(fract(ang/6.2831853)*nc,la*K), ci=floor(gp);
+    vec3 hs=fract(sin(vec3(dot(ci,vec2(127.1,311.7)),dot(ci,vec2(269.5,183.3)),dot(ci,vec2(419.2,371.9))))*43758.5453);
+    float px=K/uF; vec2 e=(fract(gp)-0.25-0.5*hs.yz)/max(px,0.16);
+    float pr=clamp(0.006+l*1.5,0.,0.4);
+    if(hs.x<pr) c+=mix(vec3(1.,0.82,0.62),vec3(0.75,0.86,1.),hs.y)*exp(-dot(e,e)*1.6)*(0.05+0.5*pow(hs.z,5.))*(0.5+l*3.)*(px>0.7?0.4:1.);
     if(uRelief>0.){
       // clouds of gas and dust have a lit side and a shaded side: light them from one way, like a relief
       vec2 k=uTx*2.5;
@@ -982,18 +1001,19 @@ void main(){
 
 export const SUN_FS = `
 uniform vec2 uC; uniform float uDisk; uniform float uGlow; uniform float uI; uniform vec3 uCol; uniform float uSpk;
-float sray(vec2 d,float an,float len){ vec2 dr=vec2(cos(an),sin(an)); float al=abs(dot(d,dr)), pe=abs(dot(d,vec2(-dr.y,dr.x)));
-  return exp(-pe/(1.2+uDisk*0.25))*exp(-al/len); }
 void main(){
-  vec2 d=gl_FragCoord.xy-uC; float r=length(d);
+  vec2 d=gl_FragCoord.xy-uC; float r=length(d), q=r/uGlow;
   float disk=1.-smoothstep(uDisk-1.,uDisk+1.,r);
-  float g=exp(-r/uGlow)*0.55+exp(-r/(uGlow*0.12))*0.9+uDisk*uDisk/(uDisk*uDisk+r*r*0.25);
-  float streak=exp(-abs(d.y)/(1.5+uDisk*0.4))*exp(-abs(d.x)/(uGlow*2.5))*0.6;
-  if(uSpk>0.5&&uSpk<1.5) streak=(sray(d,0.,uGlow*1.6)+sray(d,1.5708,uGlow*1.6))*0.7;
-  else if(uSpk>1.5&&uSpk<2.5) streak=(sray(d,1.5708,uGlow*1.8)+sray(d,1.5708+1.0472,uGlow*1.8)+sray(d,1.5708-1.0472,uGlow*1.8)+0.4*sray(d,0.,uGlow*1.2))*0.7;
-  else if(uSpk>2.5) streak*=0.35;
-  vec3 c=uCol*(disk*2.+(g+streak)*uI);
-  gl_FragColor=vec4(c,0.);
+  // light scattered in the eye and the lens: a hot core, a glow round it and a faint veil that dies away
+  float core=exp(-q*9.)+uDisk*uDisk/(uDisk*uDisk+r*r*0.35);
+  float soft=step(0.5,uSpk);           // the light levels have no film grade to hold the glow back: less of it there
+  float g=core+exp(-q*mix(3.4,2.6,soft))*mix(0.2,0.36,soft)+mix(0.05,0.13,soft)/(1.+q*q*2.2)*(1.-smoothstep(2.2,4.9,q));
+  // fine uneven rays close to the disc, never long ones
+  float a=atan(d.y,d.x);
+  float s=0.5+0.5*sin(a*9.+1.1)*sin(a*5.-0.6)+0.35*sin(a*23.+2.)*sin(a*14.);
+  g+=pow(clamp(s,0.,1.),3.)*exp(-q*2.2)*mix(0.12,0.2,soft);
+  vec3 c=mix(uCol*uCol,vec3(1.),clamp(core*1.4,0.,1.));
+  gl_FragColor=vec4(uCol*disk*2.+c*g*uI,0.);
 }`;
 
 // ---------- Esfera (planeta/lua) ----------
@@ -1059,7 +1079,7 @@ vec3 photo(vec2 uv,vec2 px){
   } else {
     // infrared deep field: dust glows gold, hot gas and young stars blue
     float l=lum(sky); vec3 g=mix(vec3(0.16,0.32,0.62),vec3(1.0,0.66,0.32),smoothstep(0.02,0.22,l));
-    sky=mix(sky,g*l*1.9,0.45); sky=mix(vec3(lum(sky)),sky,1.2);
+    sky=mix(sky,g*l*1.8,0.24); sky=mix(vec3(lum(sky)),sky,1.12);
   }
   // the sky and the worlds can be dimmed apart: the chart darkens its sky, never its planets
   vec3 c=sky*(1.-uDim*0.72)*(1.-pl.a)+pl.rgb*(1.-uDimP*0.72);
@@ -1138,7 +1158,18 @@ void main(){
   gl_FragColor=vec4(col,1.);
 }`;
 
+// puts the pieces of a real map together. The pictures have north at the top, the game's maps at v = 1
+export const PACK_FS = `
+uniform sampler2D uA; uniform sampler2D uB; uniform vec2 uRes; uniform float uMode;
+void main(){
+  vec2 q=gl_FragCoord.xy/uRes; q.y=1.-q.y;
+  if(uMode>1.5){ // clouds, city lights (top half of the second picture) and water (bottom half)
+    float v=clamp(q.y,0.001,0.999)*0.5;
+    gl_FragColor=vec4(texture2D(uA,q).r,texture2D(uB,vec2(q.x,v)).r,texture2D(uB,vec2(q.x,v+0.5)).r,1.);
+  } else gl_FragColor=vec4(texture2D(uA,q).rgb,uMode>0.5?texture2D(uB,q).r:0.5);
+}`;
 export const BODY_FS = `
+uniform float uLod; float vLod;
 uniform vec2 uC; uniform float uR;
 // a world painted on the sky: each pixel's line of sight is carried into the picture the world was composed in
 // (uDU: this camera -> that one; uDC/uDR: principal point and focal of each; uDP: the world there, centre and radius),
@@ -1317,14 +1348,14 @@ void main(){
     vec2 pd=rr.z<-1e-4?(uDR.xy+uDR.z*rr.xy/(-rr.z)-uDP.xy)/uDP.z:vec2(1e3);
     p=mix(pd,p,uFlat);
   }
-  float r2=dot(p,p);
+  float r2=dot(p,p); vLod=uLod;
   if(uOpt.x>2.5){
     // a star: it shines by itself. Shown as solar telescopes picture it, in the light of hot helium or hydrogen:
     // the chromosphere, a brighter edge, a fringe of spicules and the prominences standing off it
     vec3 sc=vec3(0.); float sa=0.;
     if(r2<1.){
       vec3 n=vec3(p,sqrt(1.-r2)); float mu=n.z; vec3 b=uM*n;
-      vec4 s=texture2D(uTex,uvOf(b));
+      vec4 s=TX(uTex,uvOf(b));
       float I=s.r;
       float zk=clamp(uR/350.,0.,1.);                                 // finer grain once it is big enough to see
       I+=(snoise(b*300.+vec3(0.,0.,uTime*0.03))*0.06+snoise(b*700.+vec3(uTime*0.05,0.,0.))*0.04)*zk;
@@ -1379,14 +1410,14 @@ void main(){
   vec3 col=vec3(0.); float alpha=0.;
   if(r2<1.){
     vec3 n=vec3(p,sqrt(1.-r2));
-    vec3 b=uM*n;
+    vec3 b=uM*n; vLod+=0.45*log2(1./max(n.z,0.12));
     vec2 uv=uvOf(b);
-    vec4 s=texture2D(uTex,uv);
+    vec4 s=TX(uTex,uv);
     vec3 nb=b;
     if(uOpt.y>0.){
       vec2 tx=uTexel;
-      float hx=texture2D(uTex,uv+vec2(tx.x,0.)).a-texture2D(uTex,uv-vec2(tx.x,0.)).a;
-      float hy=texture2D(uTex,uv+vec2(0.,tx.y)).a-texture2D(uTex,uv-vec2(0.,tx.y)).a;
+      float hx=TX(uTex,uv+vec2(tx.x,0.)).a-TX(uTex,uv-vec2(tx.x,0.)).a;
+      float hy=TX(uTex,uv+vec2(0.,tx.y)).a-TX(uTex,uv-vec2(0.,tx.y)).a;
       vec3 e=normalize(vec3(b.z,0.,-b.x)+vec3(1e-4,0.,0.)); vec3 nn=cross(b,e);
       nb=normalize(b-uOpt.y*(hx*e+hy*nn));
     }
@@ -1413,23 +1444,30 @@ void main(){
       float mu0=max(ndl,0.), mu=max(dot(nb,uVb),0.05);
       lit=mix(mu0,2.*mu0/(mu0+mu),0.55);
     } else {
-      lit=clamp((ndl+0.06)/1.06,0.,1.);
+      // a deep haze (Titan) carries sunlight round the edge of night
+      float wr=0.06+0.2*smoothstep(0.04,0.07,uAtmTh);
+      lit=clamp((ndl+wr)/(1.+wr),0.,1.);
       lit=lit*lit*(3.-2.*lit)*0.35+lit*0.65;
     }
-    if(uReal>0.5) lit=pow(lit,0.72);                    // light falls off as on a photograph
+    if(uReal>0.5) lit=pow(lit,0.84);                    // light falls off as on a photograph
     col=s.rgb*lit*(1.+micro);
     if(uOpt.w>0.) col*=mix(1.,pow(n.z,0.35),uOpt.w);
     if(uOpt.z>0.5){
-      vec4 ax=texture2D(uAux,uv);
-      vec2 uvc=uvOf(uMc*n);
-      float cl=texture2D(uAux,uvc).r;
-      float cs=texture2D(uAux,uvOf(uMc*normalize(n-uL*0.012))).r;
-      col*=1.-0.5*cs*step(0.,ndl0);
-      vec3 hv=normalize(uLb+uVb);
-      float sp=pow(max(dot(b,hv),0.),70.)*ax.b*(1.-cl);
-      col+=vec3(1.,0.93,0.8)*sp*0.9*smoothstep(-0.05,0.1,ndl0);
-      float clit=clamp((ndl0+0.08)/1.08,0.,1.);
-      col=mix(col,vec3(1.)*clit,cl*0.94);
+      vec4 ax=TX(uAux,uv);
+      // the clouds float above the ground: lit on the side toward the Sun, with their shadows on the far side
+      vec3 Lt=uL-n*dot(n,uL);
+      float cl0=TX(uAux,uvOf(uMc*n)).r;
+      float cu=TX(uAux,uvOf(uMc*normalize(n+Lt*0.0045))).r;
+      float cs=TX(uAux,uvOf(uMc*normalize(n+Lt*0.007/max(ndl0,0.35)))).r;
+      float cl=cl0*(1.55-0.55*cl0)*0.96;
+      col*=1.-0.6*cs*step(0.,ndl0);
+      // the Sun mirrored in the sea: a small bright patch in a wider, fainter sheen, broken by the waves
+      vec3 hv=normalize(uLb+uVb); float hd=max(dot(b,hv),0.);
+      float sp=(pow(hd,420.)*0.42+pow(hd,60.)*0.13)*ax.b*(1.-cl);
+      col+=vec3(1.,0.95,0.86)*sp*smoothstep(0.,0.2,ndl0);
+      float clit=clamp((ndl0+0.05)/1.05,0.,1.); clit=pow(clit,0.8);
+      vec3 cc=vec3(0.955,0.965,0.98)*(0.8+0.2*cl0)*(1.+clamp((cl0-cu)*1.1,-0.4,0.22));
+      col=mix(col,cc*clit,cl);
       float night=1.-smoothstep(-0.18,0.04,ndl0);
       col+=vec3(1.,0.72,0.38)*ax.g*night*(1.-cl*0.85)*1.3;
     }
@@ -1442,8 +1480,9 @@ void main(){
       vec3 beta=uAtm/max(max(uAtm.r,uAtm.g),uAtm.b);
       float tau=uAtmStr*Hh*4./(n.z+Hh*1.2);
       float ts=uAtmStr*Hh*2.5/(max(ndl0,0.)+Hh*1.5);
-      vec3 sunT=exp(-(1.25-beta)*ts*2.2);
-      float sv=smoothstep(-0.12,0.18,ndl0);
+      float deep=smoothstep(0.04,0.07,uAtmTh);
+      vec3 sunT=exp(-(1.25-beta)*ts*mix(2.2,0.7,deep));
+      float sv=smoothstep(-0.12-0.2*deep,0.18+0.4*deep,ndl0);
       vec3 ins=uAtm*(1.-exp(-tau))*sv*sunT*1.15;
       col=col*exp(-tau*0.55)+ins;
       if(uAtmStr>0.9) col=mix(col,uAtm*sv*0.75,fres*0.35);
@@ -1469,11 +1508,12 @@ void main(){
         float sd=dot(vec3(dir,0.),uL);
         vec3 beta=uAtm/max(max(uAtm.r,uAtm.g),uAtm.b);
         float tauL=uAtmStr*2.6*exp(-h*3.2)*(1.-smoothstep(1.,1.6,h));
-        vec3 sunT=exp(-(1.25-beta)*uAtmStr*0.9/(max(sd,0.)+0.12));
+        float deep=smoothstep(0.04,0.07,uAtmTh);
+        vec3 sunT=exp(-(1.25-beta)*uAtmStr*mix(0.9,0.3,deep)/(max(sd,0.)+0.12));
         float lit=smoothstep(-0.3,0.3,sd);
         float fwd=pow(max(-uL.z,0.),3.)*smoothstep(-0.8,0.2,sd)*2.2;
         vec3 ac=mix(uAtm,uHaze2,smoothstep(0.45,1.1,h)*step(0.01,dot(uHaze2,vec3(1.))));
-        vec3 gcol=ac*(1.-exp(-tauL))*(lit*sunT+fwd)*1.2;
+        vec3 gcol=ac*(1.-exp(-tauL))*(lit*sunT+fwd)*mix(1.2,0.62,deep);
         col=gcol*uExpo; alpha=0.;
       }
     } else if(uAtmTh>0.){

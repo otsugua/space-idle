@@ -105,7 +105,7 @@ const SCREENS = {
 };
 function screen(g, kind, w, h, px, pos, q) {
   const tex = screenTex(px, Math.round(px * h / w), SCREENS[kind]);
-  const m = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.85, roughness: 0.25, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2 });
+  const m = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, color: 0x1a1a1a, emissive: 0xffffff, emissiveIntensity: 0.95, roughness: 0.85, metalness: 0, envMapIntensity: 0.15, polygonOffset: true, polygonOffsetFactor: -2 });
   const o = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); o.position.copy(pos); o.quaternion.copy(q); o.userData.decal = true; g.add(o); return o;
 }
 // the attitude ball: an 8-ball in a bezel, sky above and ground below, as in every crewed cockpit since Gemini

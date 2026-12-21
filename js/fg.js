@@ -145,7 +145,15 @@ export function drawTether(x0, y0, x1, y1, auto, sag) {
 
 export function drawParticles(list) {
   for (const p of list) {
-    const k = p.t / p.life;
+    const k = p.t / p.life; if (k < 0) continue;
+    if (p.to) {
+      // cargo on its way to a counter: a bead of light with a short tail
+      const a = Math.min(1, k * 8) * Math.min(1, (1 - k) * 9 + 0.35); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = ctx.fillStyle = p.col; ctx.lineCap = 'round';
+      if (p.tail) { ctx.globalAlpha = 0.28 * a; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(p.tail[1][0], p.tail[1][1]); ctx.quadraticCurveTo(p.tail[0][0], p.tail[0][1], p.x, p.y); ctx.stroke(); }
+      ctx.globalAlpha = 0.22 * a; ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, 6.2832); ctx.fill();
+      ctx.globalAlpha = 0.95 * a; ctx.beginPath(); ctx.arc(p.x, p.y, 1.9, 0, 6.2832); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over'; continue;
+    }
     ctx.globalAlpha = Math.max(0, 1 - k * k);
     ctx.fillStyle = p.col;
     ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);

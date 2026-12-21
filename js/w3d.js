@@ -416,7 +416,24 @@ export function create3D(canvas) {
     if (envTex) envTex.dispose(); envTex = pmrem.fromEquirectangular(t).texture; t.dispose();
     if (LOOK === 2) scene.environment = envTex;
   }
-  let lastLight = null;
+  let lastLight = null, lastFill = null, camF = 1000;
+  // once a frame: turn the light's directions into the camera's frame for the edge light. A ship seen from far away is
+  // only a few dozen pixels, so its ink lines go and the light on it grows, or it would be a dark smudge on a dark sky
+  const eV = new THREE.Vector3();
+  function lightEdges() {
+    cam.updateMatrixWorld();
+    const L = lastLight || [0, 0, 1];
+    EDGE.uSunV.value.set(L[0], L[1], L[2]).transformDirection(cam.matrixWorldInverse);
+    if (lastFill) { const [d, c, k] = lastFill; EDGE.uPlV.value.set(d[0], d[1], d[2]).transformDirection(cam.matrixWorldInverse); EDGE.uPlC.value.setRGB(c[0] * k * 0.3, c[1] * k * 0.3, c[2] * k * 0.3); } else EDGE.uPlC.value.setRGB(0, 0, 0);
+    let far = 0;
+    if (shipInfo && ship && LOOK === 2) {
+      cam.getWorldPosition(eV); const px = 2 * shipInfo.rad * camF / Math.max(1, eV.distanceTo(ship.position));
+      far = 1 - Math.min(1, Math.max(0, (px - 70) / 190));
+    }
+    EDGE.uEdK.value = LOOK === 3 ? 0.25 : 1 + far * 1.8;
+    if (LOOK === 2) { sun.intensity = L2.sun * (1 + 0.45 * far); shipHull.visible = far < 0.9; shipHull.uniforms.uPx.value = (L2.inkPx ?? 1) * (1 - far); edgeMat.visible = far < 0.9; edgeMat.opacity = (L2.edge ?? 0.3) * (1 - far); }
+    else { shipHull.visible = edgeMat.visible = true; }
+  }
   // look 2: the Sun's shadow camera hugs the ship, so a 4096 map gives millimetre shadows
   // look 3 (inside the cockpit): it hugs the cabin instead, so the canopy's frame and the panel cast crisp shadows
   function fitShadow() {
@@ -455,11 +472,15 @@ export function create3D(canvas) {
   const edgeMat = new THREE.LineBasicMaterial({ color: 0x15110e, transparent: true, opacity: 0.75 });
   // the Vector interface shows the ship in the hangar as a wireframe: lit edges over a dark fill that hides the lines behind
   const wireMat = new THREE.LineBasicMaterial({ color: 0x8af5ff }), wireFill = new THREE.MeshBasicMaterial({ color: 0x02080b, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-  const shipHull = hullMat(1.6), rockHull = hullMat(1.8);
-  { shipHull.uniforms.uCol.value.setRGB(0.95, 0.91, 0.82); rockHull.uniforms.uCol.value.setRGB(0.95, 0.91, 0.82); }
-  // a rim of light round every edge, added to the surface's own glow
-  const rimify = (m, col, k) => { const r = { c: new THREE.Color(col), k, u: { value: new THREE.Color(col).multiplyScalar(k * (GFX >= 1 ? 0.45 : 1)) } }; rims.push(r); m.onBeforeCompile = sh => { sh.uniforms.uRim = r.u;
-    sh.fragmentShader = 'uniform vec3 uRim;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += uRim * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.6);'); }; m.customProgramCacheKey = () => 'rim' + col + k; return m; };
+  const shipHull = hullMat(1.6); shipHull.uniforms.uCol.value.setRGB(0.95, 0.91, 0.82);
+  // light that catches the edges: warm on the side the Sun is on, and the colour of the world nearby on the side facing it.
+  // The directions are given in view space and are shared by every surface (see lightEdges)
+  const EDGE = { uSunV: { value: new THREE.Vector3(0, 0, 1) }, uPlV: { value: new THREE.Vector3(0, -1, 0) }, uPlC: { value: new THREE.Color(0, 0, 0) }, uEdK: { value: 1 } };
+  const rimify = (m, col, k) => { const r = { c: new THREE.Color(col), k, u: { value: new THREE.Color(col).multiplyScalar(k * (GFX >= 1 ? 0.45 : 1)) } }; rims.push(r); m.onBeforeCompile = sh => { sh.uniforms.uRim = r.u; Object.assign(sh.uniforms, EDGE);
+    sh.fragmentShader = 'uniform vec3 uRim; uniform vec3 uSunV; uniform vec3 uPlV; uniform vec3 uPlC; uniform float uEdK;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  { float fr=pow(1.0-abs(dot(normal,normalize(vViewPosition))),2.6);
+    float sl=smoothstep(-0.25,0.65,dot(normal,uSunV)), pl=smoothstep(-0.25,0.85,dot(normal,uPlV));
+    totalEmissiveRadiance+=uRim*fr*(0.12+sl*2.6*uEdK)+uPlC*(diffuseColor.rgb*pl*0.55+fr*pl*0.5)*uEdK; }`); }; m.customProgramCacheKey = () => 'edge'; return m; };
   // light that only adds (glows, plumes): premultiplied, so it adds to the sky below without covering it
   const ADD = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, transparent: true, depthWrite: false };
 
@@ -512,7 +533,7 @@ export function create3D(canvas) {
     g.traverse(m => { if (m.isMesh && !m.userData.decal) { m.geometry.dispose(); m.material.dispose(); } });
     return out;
   }
-  function disposeTree(o) { o.traverse(m => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.userData.om) { if (m.userData.om !== shipHull) m.userData.om.dispose(); m.userData.om = null; } if (m.material && m.material !== shipHull && m.material !== rockHull && m.material !== edgeMat && m.material !== wireMat && m.material !== wireFill) { if (m.material.map && m.material.map !== haloTex) m.material.map.dispose(); m.material.dispose(); } }); }
+  function disposeTree(o) { o.traverse(m => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.userData.om) { if (m.userData.om !== shipHull) m.userData.om.dispose(); m.userData.om = null; } if (m.material && m.material !== shipHull && m.material !== edgeMat && m.material !== wireMat && m.material !== wireFill) { if (m.material.map && m.material.map !== haloTex) m.material.map.dispose(); m.material.dispose(); } }); }
   function buildShip(model, name, no) {
     const [mid, cfg] = model.split('@'); const g = bake((BUILD[mid] || wren)(name, no, cfg), mid === 'petrel' ? 32 : 30);
     const bb = new THREE.Box3().setFromObject(g);
@@ -679,7 +700,6 @@ export function create3D(canvas) {
     if (o.spec) {
       const L = specLook(o.spec, inkCol), e = cachedGeo('spec' + o.spec.n, () => rockGeo(L.type, o.spec.n * 7 + 3, { detail: 8, ...L.o }));
       mesh = new THREE.Mesh(e.g, rockMat(L.type, { metal: L.o.metal, glow: inkCol }));
-      mesh.add(new THREE.Mesh(e.h, rockHull));
       if (L.shards) {
         const R = rng(o.spec.n), gm = new THREE.MeshStandardMaterial({ color: new THREE.Color(...L.shards.col), roughness: 0.2, metalness: 0.1, flatShading: true, emissive: new THREE.Color(...L.shards.col), emissiveIntensity: 0.4 });
         const pos = e.g.attributes.position, nor = e.g.attributes.normal;
@@ -689,14 +709,13 @@ export function create3D(canvas) {
           sh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3().fromBufferAttribute(nor, j).normalize()); mesh.add(sh);
         }
       }
-      if (L.moon) { const m = cachedGeo('moonlet', () => rockGeo('S', 77, { detail: 4 })); const mm = new THREE.Mesh(m.g, rockMat('S')); mm.scale.setScalar(0.22); mm.position.set(1.7, 0.2, 0); mm.add(new THREE.Mesh(m.h, rockHull)); mm.userData.orbit = 1.7; mesh.add(mm); }
+      if (L.moon) { const m = cachedGeo('moonlet', () => rockGeo('S', 77, { detail: 4 })); const mm = new THREE.Mesh(m.g, rockMat('S')); mm.scale.setScalar(0.22); mm.position.set(1.7, 0.2, 0); mm.userData.orbit = 1.7; mesh.add(mm); }
       const h = halo(tierCol, 4.6, 0.35); mesh.add(h);
     } else {
       const v = o.seed % 6;
       const e = o.type === 'rubble' ? cachedGeo('rubble' + v, () => rubbleGeo(v + 1)) : o.type === 'debris' ? cachedGeo('debris' + v, () => debrisGeo(v + 1))
         : cachedGeo(o.type + v, () => rockGeo(o.type, v * 7919 + o.type.length * 31 + 1, { detail: 6 }));
       mesh = new THREE.Mesh(e.g, rockMat(o.type));
-      mesh.add(new THREE.Mesh(e.h, rockHull));
     }
     const R = rng(o.seed);
     mesh.rotation.set(R() * 6, R() * 6, R() * 6);
@@ -707,6 +726,61 @@ export function create3D(canvas) {
   }
   function dropRock(mesh) { if (mesh) mesh.removeFromParent(); }
   function clearRocks() { while (rockRoot.children.length) rockRoot.children[0].removeFromParent(); }
+
+  // ---------- dust and chips ----------
+  // With no air, dust thrown off a rock flies in straight lines and never billows: each grain cloud keeps its speed,
+  // spreads and thins. The GPU moves them; new ones overwrite the oldest
+  const DN = 700, dA = { aP: 3, aV: 3, aB: 4, aC: 3 }, dGeo = new THREE.BufferGeometry(); let dI = 0, dLast = -99;
+  for (const k in dA) dGeo.setAttribute(k, new THREE.BufferAttribute(new Float32Array(DN * dA[k]).fill(k === 'aB' ? -99 : 0), dA[k]));
+  dGeo.setAttribute('position', dGeo.attributes.aP);
+  const dMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    uniforms: { uT: { value: 0 }, uF: { value: 1000 }, uSunV: EDGE.uSunV },
+    vertexShader: `attribute vec3 aP; attribute vec3 aV; attribute vec4 aB; attribute vec3 aC; uniform float uT; uniform float uF; varying vec3 vC; varying float vA; varying float vS;
+void main(){ float dt=uT-aB.x, a=dt/max(aB.y,0.01); vC=aC; vS=aB.w; vA=0.; gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=0.;
+  if(a<0.||a>=1.) return; vec4 mv=viewMatrix*vec4(aP+aV*dt,1.); if(mv.z>-0.5) return;
+  gl_Position=projectionMatrix*mv; float s=aB.z*(0.45+1.7*sqrt(a)); gl_PointSize=clamp(s*uF/-mv.z,1.,220.); vA=(1.-a)*(1.-a)*min(1.,a*14.+0.4); }`,
+    fragmentShader: `uniform vec3 uSunV; varying vec3 vC; varying float vA; varying float vS;
+void main(){ vec2 q=(gl_PointCoord-0.5)*vec2(2.,-2.); float r=length(q); if(r>1.||vA<=0.) discard;
+  float lump=0.75+0.25*sin(q.x*5.+vS*9.)*sin(q.y*4.+vS*17.); float a=pow(1.-r,1.3)*vA*0.42*lump;
+  float l=0.6+0.55*dot(q,uSunV.xy)+0.25*max(uSunV.z,0.); gl_FragColor=vec4(vC*max(l,0.12)*a*1.5,a); }` });
+  const dPts = new THREE.Points(dGeo, dMat); dPts.frustumCulled = false; dPts.renderOrder = 3; dPts.visible = false; fxRoot.add(dPts);
+  const rv = () => { const u = Math.random() * 2 - 1, a = Math.random() * 6.2832, r = Math.sqrt(1 - u * u); return [r * Math.cos(a), u, r * Math.sin(a)]; };
+  const typeCol = ty => { const c = (ROCK[ty] || ROCK.C).col; return ty === 'ice' || ty === 'comet' ? [0.86, 0.92, 1] : c.map(v => Math.min(1, v * 1.25 + 0.08)); };
+  // o: { p, v: drift, n, r: where they start, sp: speed, s: size, life, type, dir: throw them this way }
+  function dust(o, t) {
+    const A = dGeo.attributes, c = o.col || typeCol(o.type);
+    for (let i = 0; i < o.n; i++) {
+      const j = dI++ % DN, d = rv(), k = (o.sp || 1) * (0.25 + Math.random()), D = o.dir ? d.map((x, m) => x * 0.55 + o.dir[m]) : d, g = 0.8 + Math.random() * 0.4;
+      A.aP.setXYZ(j, o.p[0] + d[0] * (o.r || 0), o.p[1] + d[1] * (o.r || 0), o.p[2] + d[2] * (o.r || 0));
+      const v = o.v || [0, 0, 0]; A.aV.setXYZ(j, v[0] + D[0] * k, v[1] + D[1] * k, v[2] + D[2] * k);
+      A.aB.setXYZW(j, t, (o.life || 1.4) * (0.6 + Math.random() * 0.8), (o.s || 0.8) * (0.6 + Math.random() * 0.8), Math.random()); A.aC.setXYZ(j, c[0] * g, c[1] * g, c[2] * g);
+    }
+    for (const k in dA) A[k].needsUpdate = true; dLast = t;
+  }
+  // solid chips, tumbling
+  const CN = 90, cMat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }); rimify(cMat, 0xffe2b0, 1.1);
+  const cMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), cMat, CN), cS = []; let cI = 0; cMesh.frustumCulled = false; cMesh.visible = false; fxRoot.add(cMesh);
+  { const z = new THREE.Matrix4().makeScale(0, 0, 0), w = new THREE.Color(1, 1, 1); for (let i = 0; i < CN; i++) { cMesh.setMatrixAt(i, z); cMesh.setColorAt(i, w); } }
+  function chips(o, t) {
+    const c = o.col || typeCol(o.type), C = new THREE.Color();
+    for (let i = 0; i < o.n; i++) {
+      const j = cI++ % CN, d = rv(), k = (o.sp || 1) * (0.4 + Math.random() * 1.2), v = o.v || [0, 0, 0], D = o.dir ? d.map((x, m) => x * 0.6 + o.dir[m]) : d;
+      cS[j] = { p: o.p.map((x, m) => x + d[m] * (o.r || 0)), v: v.map((x, m) => x + D[m] * k), t0: t, life: (o.life || 1.8) * (0.6 + Math.random() * 0.8), s: (o.s || 0.12) * (0.5 + Math.random()), ax: new THREE.Vector3(...rv()), w: 2 + Math.random() * 7, q: [0.7 + Math.random() * 0.6, 0.6 + Math.random() * 0.5] };
+      const g = 0.7 + Math.random() * 0.5; cMesh.setColorAt(j, C.setRGB(c[0] * g, c[1] * g, c[2] * g));
+    }
+    cMesh.instanceColor.needsUpdate = true; cMesh.visible = true;
+  }
+  const cM = new THREE.Matrix4(), cQ = new THREE.Quaternion(), cP = new THREE.Vector3(), cZ = new THREE.Vector3();
+  function debrisStep(t) {
+    dMat.uniforms.uT.value = t; dMat.uniforms.uF.value = camF * PR; dPts.visible = t - dLast < 4;
+    if (!cMesh.visible) return;
+    let live = 0;
+    for (let j = 0; j < CN; j++) { const c = cS[j]; if (!c) continue; const dt = t - c.t0, a = dt / c.life;
+      if (a >= 1 || a < 0) { cMesh.setMatrixAt(j, cM.makeScale(0, 0, 0)); cS[j] = null; continue; }
+      live++; const s = c.s * (a > 0.75 ? (1 - a) * 4 : 1); cQ.setFromAxisAngle(c.ax, c.w * dt);
+      cMesh.setMatrixAt(j, cM.compose(cP.set(c.p[0] + c.v[0] * dt, c.p[1] + c.v[1] * dt, c.p[2] + c.v[2] * dt), cQ, cZ.set(s, s * c.q[0], s * c.q[1]))); }
+    cMesh.instanceMatrix.needsUpdate = true; if (!live) cMesh.visible = false;
+  }
 
   // ---------- the capture beam: an electron beam from the emitter in a pod's nose to the rock it holds. The
   // charge it leaves on the rock is what pulls (an electrostatic tractor); a real one would barely show, so the
@@ -764,7 +838,7 @@ export function create3D(canvas) {
   // straight ahead on screen ----------
   function setNear(n = 0.3, F = 6000) { NEAR[0] = n; NEAR[1] = F; }
   function setCam(pos, rows, f, cx, cy) {
-    const [x, y, z] = rows;
+    const [x, y, z] = rows; camF = f;
     cam.matrix.set(x[0], y[0], z[0], pos[0], x[1], y[1], z[1], pos[1], x[2], y[2], z[2], pos[2], 0, 0, 0, 1);
     camFill.position.set(pos[0] + y[0] * 30, pos[1] + y[1] * 30, pos[2] + y[2] * 30);
     cam.updateMatrixWorld(true);
@@ -778,7 +852,7 @@ export function create3D(canvas) {
   }
   // light: the Sun's direction in the world, and a fill reflected from the planet below
   function setLight(dir, fillDir, fillCol, fillI) {
-    lastLight = dir;
+    lastLight = dir; lastFill = fillDir && fillCol ? [fillDir, fillCol, fillI || 0] : null;
     if (LOOK === 2) { makeEnv(dir, fillDir, fillCol || [0, 0, 0], fillI || 0);
       const fc = fillCol || [0, 0, 0], fi = fillI || 0;
       if (fillDir) hemi.position.set(fillDir[0], fillDir[1], fillDir[2]); hemi.color.setRGB(fc[0], fc[1], fc[2]); hemi.groundColor.setRGB(0.13 * L2.bounce, 0.12 * L2.bounce, 0.11 * L2.bounce);
@@ -790,12 +864,12 @@ export function create3D(canvas) {
 
   // ---------- the print pass (four-colour process, the same screens as the planets) ----------
   const post = new THREE.ShaderMaterial({
-    uniforms: { uArt: { value: 0 }, uT: { value: 0 }, uDepth: { value: null }, uGfx: { value: GFX }, uAO: { value: 1 }, uAOk: { value: 1 }, uNF: { value: new THREE.Vector2(0.3, 6000) }, uRes: { value: new THREE.Vector2(1, 1) }, uScene: { value: null }, uDpr: { value: 1 }, uMix: { value: 0.48 }, uCon: { value: 0 }, uGlowT: { value: 0.62 }, uInk: { value: new THREE.Color(0x15110e) } },
+    uniforms: { uBl1: { value: null }, uBl2: { value: null }, uBlK: { value: 0 }, uArt: { value: 0 }, uT: { value: 0 }, uDepth: { value: null }, uGfx: { value: GFX }, uAO: { value: 1 }, uAOk: { value: 1 }, uNF: { value: new THREE.Vector2(0.3, 6000) }, uRes: { value: new THREE.Vector2(1, 1) }, uScene: { value: null }, uDpr: { value: 1 }, uMix: { value: 0.48 }, uCon: { value: 0 }, uGlowT: { value: 0.62 }, uInk: { value: new THREE.Color(0x15110e) } },
     depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending,
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`,
     fragmentShader: `
 float h21(vec2 p);
-uniform float uArt; uniform float uT; uniform sampler2D uScene; uniform sampler2D uDepth; uniform float uGfx; uniform float uAO; uniform float uAOk; uniform vec2 uRes; uniform float uDpr; uniform float uMix; uniform float uCon; uniform float uGlowT; uniform vec3 uInk; varying vec2 vUv;
+uniform float uArt; uniform float uT; uniform sampler2D uScene; uniform sampler2D uDepth; uniform float uGfx; uniform float uAO; uniform float uAOk; uniform vec2 uRes; uniform float uDpr; uniform float uMix; uniform float uCon; uniform float uGlowT; uniform sampler2D uBl1; uniform sampler2D uBl2; uniform float uBlK; uniform vec3 uInk; varying vec2 vUv;
 uniform vec2 uNF;
 float lin(vec2 uv){ float z=texture2D(uDepth,uv).x*2.-1.; return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-z*(uNF.y-uNF.x)); }
 // ambient occlusion from the depth alone: a point is shaded when it lies deeper than the middle of pairs of points either side of it
@@ -826,12 +900,8 @@ void main(){
   if(uGfx>1.5 && uAO>0.5) c*=mix(1.,aoAt(vUv),smoothstep(0.2,0.6,a));
   vec3 glow=vec3(0.);
   if(uGfx>2.5||uArt>0.5){ // light spills from the brightest parts
-    // the sample ring turns from pixel to pixel, so a small bright source spills a soft glow, not a flower of copies
-    float spr=1., j0=h21(gl_FragCoord.xy)*6.2832, jr=0.75+0.5*h21(gl_FragCoord.yx+7.1);
-    // in the photographic look the ring turns slowly across the picture instead, so the glow has no grain
-    if(uCon>0.){ j0=vn(px/14.)*6.2832; jr=1.; }
-    for(int i=0;i<16;i++){ float an=float(i)*2.39996+j0, r=(3.+float(i)*1.6)*jr*spr/uRes.y; vec4 t=texture2D(uScene,vUv+vec2(cos(an)*uRes.y/uRes.x,sin(an))*r); glow+=max(t.rgb-uGlowT,0.)*2.2; }
-    glow/=16.; if(uArt>1.5&&uArt<2.5) glow*=vec3(1.2,0.62,0.45)*1.2; else if(uArt>2.5) glow*=vec3(1.1,0.84,0.74); c+=glow*1.4; c=c/(1.+0.18*c); c=pow(c,vec3(1.06)); }
+    glow=(texture2D(uBl1,vUv).rgb*1.15+texture2D(uBl2,vUv).rgb*1.0)*uBlK;
+    if(uArt>1.5&&uArt<2.5) glow*=vec3(1.2,0.62,0.45)*1.2; else if(uArt>2.5) glow*=vec3(1.1,0.84,0.74); c+=glow*1.4; c=c/(1.+0.18*c); c=pow(c,vec3(1.06)); }
   if(uArt>1.5){
     // photographic: no screens, no paper; film grain and the lens's fall-off
     vec3 ph=clamp((c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14),0.,1.);
@@ -854,13 +924,34 @@ void main(){
   const postScene = new THREE.Scene(), postCam = new THREE.Camera();
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post));
 
+  // the glow: the brightest parts, shrunk to a quarter and an eighth of the size and blurred there, so it spreads smoothly
+  const blur = new THREE.ShaderMaterial({ blending: THREE.NoBlending, depthTest: false, depthWrite: false, uniforms: { uS: { value: null }, uD: { value: new THREE.Vector2() }, uT0: { value: -1 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    fragmentShader: `uniform sampler2D uS; uniform vec2 uD; uniform float uT0; varying vec2 vUv;
+void main(){
+  if(uT0>=0.){ vec3 c=vec3(0.); for(int i=0;i<4;i++){ vec2 o=vec2(mod(float(i),2.)*2.-1.,floor(float(i)/2.)*2.-1.); c+=min(max(texture2D(uS,vUv+o*uD).rgb-uT0,0.),vec3(2.)); } gl_FragColor=vec4(c*0.25*2.2,1.); return; }
+  vec3 c=texture2D(uS,vUv).rgb*0.227; c+=(texture2D(uS,vUv+uD*1.385).rgb+texture2D(uS,vUv-uD*1.385).rgb)*0.316; c+=(texture2D(uS,vUv+uD*3.231).rgb+texture2D(uS,vUv-uD*3.231).rgb)*0.0703; gl_FragColor=vec4(c,1.); }` });
+  const blurScene = new THREE.Scene(); blurScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blur));
+  let BL = null;
+  function pass(src, dst, dx, dy, t0) { blur.uniforms.uS.value = src.texture; blur.uniforms.uD.value.set(dx, dy); blur.uniforms.uT0.value = t0 ?? -1; renderer.setRenderTarget(dst); renderer.render(blurScene, postCam); }
+  function bloom() {
+    const on = GFX > 2.5 || post.uniforms.uArt.value > 0.5; post.uniforms.uBlK.value = on ? (LOOK === 3 ? 0.55 : 1) : 0; if (!on || !BL) return;
+    const [a, a2, b, b2] = BL;
+    pass(RT, a, 1 / RT.width, 1 / RT.height, post.uniforms.uGlowT.value);
+    pass(a, a2, 1 / a.width, 0); pass(a2, a, 0, 1 / a.height); pass(a, a2, 1.6 / a.width, 0); pass(a2, a, 0, 1.6 / a.height);
+    pass(a, b, 1 / b.width, 0); pass(b, b2, 0, 1 / b.height); pass(b2, b, 2 / b.width, 0); pass(b, b2, 0, 2 / b.height);
+    post.uniforms.uBl1.value = a.texture; post.uniforms.uBl2.value = b2.texture;
+  }
+
   function resize(w, h, pr) {
     W = w; H = h; PR = pr;
     renderer.setPixelRatio(pr); renderer.setSize(w, h, false);
     canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
     const bw = Math.round(w * pr), bh = Math.round(h * pr);
     if (RT) RT.dispose();
-    RT = new THREE.WebGLRenderTarget(bw, bh, { samples: GFX >= 2 ? 0 : 4 });
+    RT = new THREE.WebGLRenderTarget(bw, bh, { samples: 4 });
+    if (BL) BL.forEach(t => t.dispose());
+    BL = [4, 4, 8, 8].map(k => new THREE.WebGLRenderTarget(Math.max(1, Math.round(bw / k)), Math.max(1, Math.round(bh / k)), { depthBuffer: false, type: THREE.HalfFloatType }));
     post.uniforms.uRes.value.set(bw, bh); post.uniforms.uDepth.value = null;
     if (GFX >= 2) { RT.depthTexture = new THREE.DepthTexture(bw, bh); RT.depthTexture.type = THREE.UnsignedIntType; post.uniforms.uDepth.value = RT.depthTexture; }
     setHullRes(bw, bh, pr);
@@ -868,12 +959,15 @@ void main(){
   let shown = true;
   function render(o = {}) {
     if (!RT) return;
-    rockRoot.visible = o.rocks !== false; beamRoot.visible = rockRoot.visible;
+    rockRoot.visible = o.rocks !== false; beamRoot.visible = fxRoot.visible = rockRoot.visible;
+    if (o.t != null) debrisStep(o.t);
     // the strobe: two short flashes every two seconds
     if (shipInfo && shipInfo.strobe && o.t != null) { const u = o.t % 2; shipInfo.strobe.material.opacity = u < 0.08 || (u > 0.22 && u < 0.3) ? 0.95 : 0.12; }
     if (o.t != null) for (const q of orbiters) { const a = o.t * 0.3 + q.ph; q.o.position.set(q.x + Math.cos(a) * q.r, q.y + Math.sin(a * 1.7) * 0.4, Math.sin(a) * q.r * 0.75); q.o.rotation.y = -a + Math.PI / 2; }
+    lightEdges();
     renderer.setRenderTarget(RT); renderer.setClearColor(0x000000, 0); renderer.clear();
     renderer.render(scene, cam);
+    bloom();
     renderer.setRenderTarget(null); renderer.clear();
     post.uniforms.uScene.value = RT.texture; post.uniforms.uDpr.value = PR;
     renderer.render(postScene, postCam);
@@ -888,7 +982,7 @@ void main(){
     const sc = new THREE.Scene(), c = new THREE.PerspectiveCamera(30, w / h, 0.5, 500);
     const l = new THREE.DirectionalLight(0xfff4e6, 2.6); l.position.set(-30, 60, 70); sc.add(l, new THREE.AmbientLight(0x8090b0, 0.16));
     const keep = [W, H, PR];
-    post.uniforms.uAO.value = 0;
+    post.uniforms.uAO.value = 0; post.uniforms.uBlK.value = 0;
     setHullRes(w * 2, h * 2, 2);
     const px = new Uint8Array(w * 2 * h * 2 * 4), cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2;
     const g2 = cv.getContext('2d'), img = g2.createImageData(w * 2, h * 2);
@@ -1059,7 +1153,7 @@ void main(){
       renderer.render(postScene, postCam); post.uniforms.uAO.value = ao; shown = true; },
     renderer: () => renderer, size: () => [W, H, PR],
     setGfx, gfx: () => GFX, setMods, modSlots: () => modSlots, modBox: () => modBox, snap, ghost,
-    THREE, scene, setLook, setShip, setBurn, addRock, dropRock, clearRocks, setBeams, setCam, setLight, resize, render, hide, thumbs,
+    THREE, scene, dust, chips, setLook, setShip, setBurn, addRock, dropRock, clearRocks, setBeams, setCam, setLight, resize, render, hide, thumbs,
     get info() { return shipInfo; }, ship: () => ship, rocks: rockRoot
   };
 }

@@ -1,12 +1,12 @@
 // Renderizador WebGL: céu, estrelas, Sol e corpos com mapas procedimentais gerados na GPU.
-import { VS_QUAD, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS, WARP_VS, WARP_FS } from './shaders.js';
+import { VS_QUAD, PACK_FS, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS, WARP_VS, WARP_FS } from './shaders.js';
 import { HOLE_FS, HOLE_MIX_FS, HOLE_FS2, HOLE_MIX_FS2 } from './hole.js';
 import { EARTH_MASK } from './earthmask.js';
 import { brightStars, N_BRIGHT, EXTRA, skyOfGal } from './catalog.js';
 
 // Aparência de cada corpo no ecrã
 export const LOOK = {
-  terra:    { atm: [0.32, 0.6, 1.0], atmStr: 1.0, atmTh: 0.05, mode: 0, bump: 0.6, aux: 1, seed: [1.3, 7.1, 2.2] },
+  terra:    { atm: [0.3, 0.58, 1.0], atmStr: 1.35, atmTh: 0.026, mode: 0, bump: 0.6, aux: 1, seed: [1.3, 7.1, 2.2] },
   lua:      { mode: 1, bump: 2.6, seed: [4.1, 2.3, 9.9] },
   venus:    { atm: [1.0, 0.9, 0.72], atmStr: 0.95, atmTh: 0.045, mode: 0, limb: 0.35, seed: [2.2, 5.5, 1.1] },
   marte:    { atm: [0.95, 0.62, 0.48], atmStr: 0.35, atmTh: 0.028, mode: 0, bump: 1.2, seed: [8.8, 1.4, 3.3] },
@@ -18,7 +18,7 @@ export const LOOK = {
   ganimedes:{ mode: 1, bump: 1.4, seed: [9.4, 6.2, 8.1] },
   calisto:  { mode: 1, bump: 2.2, seed: [2.6, 1.8, 9.3] },
   saturno:  { atm: [0.95, 0.87, 0.68], atmStr: 0.3, atmTh: 0.02, mode: 2, limb: 0.55, ring: [1.11, 2.34, 1], seed: [4.9, 5.1, 3.9] },
-  tita:     { atm: [0.95, 0.6, 0.24], atmStr: 1.25, atmTh: 0.11, mode: 0, limb: 0.6, haze2: [0.45, 0.62, 0.98], seed: [8.1, 7.4, 1.6] },
+  tita:     { atm: [0.93, 0.62, 0.3], atmStr: 1.05, atmTh: 0.075, mode: 0, limb: 0.6, haze2: [0.45, 0.62, 0.98], seed: [8.1, 7.4, 1.6] },
   encelado: { mode: 1, bump: 1.2, seed: [3.3, 6.6, 7.2] },
   urano:    { atm: [0.65, 0.92, 0.95], atmStr: 0.7, atmTh: 0.03, mode: 2, limb: 0.55, ring: [1.55, 2.04, 2], seed: [5.8, 3.2, 6.4] },
   miranda:  { mode: 1, bump: 1.8, seed: [6.1, 8.8, 2.1] },
@@ -34,6 +34,25 @@ export const LOOK = {
   tauf:     { atm: [0.55, 0.72, 1.0], atmStr: 0.8, atmTh: 0.05, mode: 0, bump: 0.5, seed: [7.2, 3.3, 9.1] },
   trap1e:   { lock: 1, atm: [0.5, 0.68, 1.0], atmStr: 0.6, atmTh: 0.04, mode: 0, bump: 0.5, seed: [1.6, 9.4, 4.2] }
 };
+// worlds that probes have mapped: their real surfaces (maps/, see maps/CREDITS.md). z: how strongly the height map
+// shades the ground (0: the shadows are already in the picture). The others are painted by the shaders
+export const MAPS = {   // k: exposure, so the brightest worlds keep their detail
+  terra: { z: 0.55, k: 1.04 }, lua: { z: 0.9, k: 1.02 }, marte: { z: 0.9, k: 1 }, mercurio: { z: 1.1, k: 0.92 }, ceres: { z: 1.2, k: 1.2 },
+  io: { z: 0, k: 0.86 }, europa: { z: 0, k: 0.84 }, ganimedes: { z: 0, k: 0.95 }, calisto: { z: 0, k: 1.05 }, encelado: { z: 0, k: 0.82 }, tritao: { z: 0, k: 0.86 }, plutao: { z: 0, k: 0.9 },
+  // these are clouds, which no map can hold: painted from measured colours and winds, then stirred by them
+  venus: { z: 0, k: 0.78 }, jupiter: { z: 0, k: 0.88 }, saturno: { z: 0, k: 0.9 }, urano: { z: 0, k: 0.78 }, neptuno: { z: 0, k: 0.82 }
+};
+const HAS_Z = { terra: 1, lua: 1, marte: 1, mercurio: 1, ceres: 1 };
+// a picture's pixels, decoded off the main thread where the browser can
+async function picture(url) {
+  const ac = self.AbortController ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), 30000);
+  try {
+    const r = await fetch(url, ac ? { signal: ac.signal } : undefined); if (!r.ok) throw new Error(url + ' ' + r.status);
+    const b = await r.blob();
+    if (self.createImageBitmap) { try { return await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (e) {} }
+    const im = new Image(), u = URL.createObjectURL(b); im.src = u; await im.decode(); setTimeout(() => URL.revokeObjectURL(u), 5000); return im;
+  } finally { clearTimeout(to); }
+}
 export const BODY_COLOR = {
   terra: [0.2, 0.35, 0.6], lua: [0.55, 0.55, 0.55], venus: [0.9, 0.85, 0.7], marte: [0.75, 0.45, 0.3], mercurio: [0.55, 0.52, 0.5],
   ceres: [0.3, 0.3, 0.3], jupiter: [0.8, 0.7, 0.55], io: [0.85, 0.75, 0.4], europa: [0.8, 0.75, 0.65], ganimedes: [0.5, 0.47, 0.42],
@@ -75,6 +94,8 @@ export function createGL(canvas) {
   const bodies = new Map(); // id -> {tex, aux, w, h, row, done, used}
   const queue = [];
   let lost = false;
+  const lodX = gl.getExtension('EXT_shader_texture_lod'); // lets the planets use smaller copies of their maps far away without a seam
+  const packs = []; let hdOn = false; const noHD = new Set(), noMap = new Set();
   let mot = { v: [1, 0, 0], b: 0 }; // the ship's motion through the sky, for light-speed effects
   let obs = [0, 0, 0];               // where the ship is among the stars (light-years, on the sky map)
   // looks: the sky and the planets are printed in four-colour process, like space photographs in 1970s books
@@ -128,7 +149,8 @@ export function createGL(canvas) {
     progs.sky = program(VS_QUAD, NOISE + REL_GLSL + SKY_DRAW_FS);
     progs.deep = program(VS_QUAD, NOISE + DEEP_FS);
     progs.sun = program(VS_QUAD, SUN_FS);
-    progs.body = program(VS_QUAD, NOISE + BODY_FS);
+    progs.body = program(VS_QUAD, (lodX ? '#extension GL_EXT_shader_texture_lod : enable\n#define TX(t,u) texture2DLodEXT(t,u,vLod)\n' : '#define TX(t,u) texture2D(t,u)\n') + NOISE + BODY_FS);
+    progs.pack = program(VS_QUAD, PACK_FS);
     progs.post = program(VS_QUAD, PRINT_FS);
     progs.bright = program(VS_QUAD, BRIGHT_FS); progs.blur = program(VS_QUAD, BLUR_FS);
     { const tp = gl.createProgram(); gl.attachShader(tp, compile(gl.VERTEX_SHADER, TRAIL_VS)); gl.attachShader(tp, compile(gl.FRAGMENT_SHADER, PREC + TRAIL_FS)); gl.linkProgram(tp);
@@ -236,36 +258,82 @@ export function createGL(canvas) {
 
   // Pedir o mapa de um corpo (gera em faixas ao longo de vários fotogramas)
   // mini: a 512 x 256 copy kept apart, for the chart, where every world is small and all are on screen at once
-  function want(id, prio, mini) {
-    const key = mini ? id + '~m' : id;
+  // hd: a 4096 x 2048 one of a real map, for a world that fills the screen
+  function want(id, prio, mini, hd) {
+    const key = id + (mini ? '~m' : hd ? '~h' : '');
     let e = bodies.get(key);
     if (!e) {
       const L = LOOK[id]; if (!L) return null;
-      const w = mini ? 512 : TEXW, h = w / 2;
-      e = { id, key, mini: !!mini, w, h, row: 0, pass: 0, done: false, tex: tex(w, h), aux: L.aux ? tex(w, h) : null, used: performance.now() };
-      e.fbo = fboFor(e.tex); if (e.aux) e.fboAux = fboFor(e.aux);
+      const photo = !!MAPS[id] && !noMap.has(id);
+      const w = mini ? 512 : hd ? 4096 : photo ? Math.min(2048, maxTex) : TEXW, h = w / 2;
+      e = { id, key, mini: !!mini, hd: !!hd, photo, w, h, row: 0, pass: 0, done: false, tex: null, aux: null, used: performance.now() };
       bodies.set(key, e);
-      if (prio) queue.unshift(key); else queue.push(key);
+      if (photo) load(e); else generate(e, prio);
       evict();
     }
     e.used = performance.now();
     return e;
   }
-  const KEEP = 8; // full-size worlds kept in memory: a planet and its four moons fit (the chart's small copies don't count)
+  function generate(e, prio) {
+    e.tex = tex(e.w, e.h); e.aux = LOOK[e.id].aux ? tex(e.w, e.h) : null;
+    e.fbo = fboFor(e.tex); if (e.aux) e.fboAux = fboFor(e.aux);
+    if (prio) queue.unshift(e.key); else queue.push(e.key);
+  }
+  // the files of a real map; if one can't be fetched the world is painted by the shaders, as before
+  function load(e) {
+    const k = e.mini ? 's' : e.hd ? 'h' : 'm', u = n => picture('maps/' + n + '.webp');
+    const want3 = [u(e.id + '-' + k), HAS_Z[e.id] && !e.mini ? u(e.id + '-z') : null];
+    if (e.id === 'terra') want3.push(u('terra-c-' + k), u('terra-n'));
+    Promise.all(want3).then(p => { if (bodies.get(e.key) === e) packs.push({ e, p }); }, err => {
+      console.warn('map', e.key, err && err.message); if (bodies.get(e.key) !== e) return;
+      if (e.hd) { noHD.add(e.id); bodies.delete(e.key); return; }
+      noMap.add(e.id); e.photo = false; if (!e.mini) { e.w = TEXW; e.h = TEXW / 2; } generate(e, true);
+    });
+  }
+  function mips(t) { if (!lodX) return; gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
+  // colour and height, or clouds, city lights and water, put together in one texture each
+  function pack({ e, p }) {
+    const up = im => {
+      if (!im) return null;
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      if (im.close) im.close();
+      return t;
+    };
+    const pr = progs.pack; gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
+    const go = (mode, a, b) => {
+      const A = up(a), B = up(b), t = tex(e.w, e.h), f = fboFor(t);
+      useQuad(pr); gl.viewport(0, 0, e.w, e.h);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, B || A); gl.uniform1i(pr.u.uB, 1);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A); gl.uniform1i(pr.u.uA, 0);
+      gl.uniform2f(pr.u.uRes, e.w, e.h); gl.uniform4f(pr.u.uRect, 0, 0, e.w, e.h); gl.uniform1f(pr.u.uMode, mode);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.deleteTexture(A); if (B) gl.deleteTexture(B); mips(t);
+      return [t, f];
+    };
+    [e.tex, e.fbo] = go(p[1] ? 1 : 0, p[0], p[1]);
+    if (p[2]) [e.aux, e.fboAux] = go(2, p[2], p[3]);
+    e.done = true;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  const KEEP = small ? 9 : 14; // maps kept in memory, counted in 2048-wide ones (a 4096 one is four): a planet and its four moons fit
   let pins = new Set(); // worlds the game is showing: never thrown away, whatever else is asked for
+  const drop = e => { for (const t of [e.tex, e.aux]) if (t) gl.deleteTexture(t); for (const f of [e.fbo, e.fboAux]) if (f) gl.deleteFramebuffer(f); bodies.delete(e.key); };
   function evict() {
+    const cost = e => (e.w > 2048 ? 4 : 1) * (e.id === 'terra' ? 2 : 1), now = performance.now();
     const full = [...bodies.values()].filter(e => !e.mini);
-    let n = full.length; if (n <= KEEP) return;
-    const list = full.filter(e => e.done && !pins.has(e.id)).sort((a, b) => a.used - b.used);
-    while (n > KEEP && list.length) {
-      const e = list.shift(); gl.deleteTexture(e.tex); if (e.aux) gl.deleteTexture(e.aux);
-      gl.deleteFramebuffer(e.fbo); if (e.fboAux) gl.deleteFramebuffer(e.fboAux); bodies.delete(e.key); n--;
-    }
+    let n = full.reduce((t, e) => t + cost(e), 0); if (n <= KEEP) return;
+    // first the big copies nobody is looking at, then the worlds left behind longest
+    const list = full.filter(e => e.done && now - e.used > (e.hd ? 1500 : 0) && (e.hd || !pins.has(e.id))).sort((a, b) => (b.hd - a.hd) || a.used - b.used);
+    while (n > KEEP && list.length) { const e = list.shift(); n -= cost(e); drop(e); }
   }
 
   // Trabalho de geração por fotograma
   function pump(rowsBudget) {
     let budget = rowsBudget;
+    if (packs.length) { pack(packs.shift()); budget *= 0.5; }
     gl.disable(gl.BLEND);
     gl.enable(gl.SCISSOR_TEST);
     if (!sky.done) {
@@ -292,7 +360,7 @@ export function createGL(canvas) {
       e.row += rows; budget -= rows * (e.w / 1024);
       if (e.row >= e.h) {
         if (e.aux && e.pass === 0) { e.pass = 1; e.row = 0; }
-        else { e.done = true; queue.shift(); }
+        else { e.done = true; queue.shift(); mips(e.tex); if (e.aux) mips(e.aux); }
       }
     }
     gl.disable(gl.SCISSOR_TEST);
@@ -379,7 +447,7 @@ export function createGL(canvas) {
     camU(pr, cam); gl.uniform4f(pr.u.uRect, 0, 0, W, H);
     gl.uniform1f(pr.u.uGain, gain * (1 - Math.min(0.75, art.zoom * 1.9))); gl.uniform3fv(pr.u.uTint, tint);
     gl.uniform1f(pr.u.uDet, skyM > 0 ? 1 : 0); gl.uniform2f(pr.u.uTx, 1 / sky.w, 1 / sky.h);
-    gl.uniform1f(pr.u.uRelief, art.relief || 0); gl.uniform1f(pr.u.uDetK, art.mode >= 2 ? 1 : 0);
+    gl.uniform1f(pr.u.uRelief, art.relief || 0); gl.uniform1f(pr.u.uDetK, art.lite ? -1 : art.mode >= 2 ? 1 : 0);
     gl.uniform3fv(pr.u.uVel, mot.v); gl.uniform1f(pr.u.uBeta, mot.b);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
@@ -457,7 +525,8 @@ export function createGL(canvas) {
   // Desenha um corpo. o = {spin, L:[x,y,z] (vista), fade, expo, tiltX, V: extra rotation of the view (camera orbit)}
   function drawBody(id, x, y, R, o) {
     const L = LOOK[id]; if (!L) return false;
-    const e = want(id, false, o.mini);
+    let e = want(id, false, o.mini);
+    if (e && !e.done && !o.mini) e = bodies.get(id + '~m');     // until the map is here, its small copy
     if (!e || !e.done) return false;
     if (plan) gl.bindFramebuffer(gl.FRAMEBUFFER, plan.fbo);
     const pr = progs.body; useQuad(pr);
@@ -513,16 +582,18 @@ export function createGL(canvas) {
     gl.uniformMatrix3fv(pr.u.uMc, false, colMajor(Mc));
     gl.uniform3fv(pr.u.uLb, mv(M, Lv)); gl.uniform3fv(pr.u.uVb, mv(M, [0, 0, 1])); gl.uniform3fv(pr.u.uL, Lv);
     gl.uniform3fv(pr.u.uAxis, mv(tr(M), [0, 1, 0]));
+    if (e.photo && !e.mini && hdOn && maxTex >= 4096 && !small && !noHD.has(id) && r * 6.283 > e.w * 1.1) { const h = want(id, false, false, true); if (h && h.done) e = h; }
+    gl.uniform1f(pr.u.uLod, Math.max(0, Math.log2(e.w / (6.283 * r)) - 0.35));
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, e.tex); gl.uniform1i(pr.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.aux || e.tex); gl.uniform1i(pr.u.uAux, 1);
     gl.uniform2f(pr.u.uTexel, 1.5 / e.w, 1.5 / e.h);
     gl.uniform3fv(pr.u.uAtm, L.atm || [0, 0, 0]); gl.uniform1f(pr.u.uAtmStr, L.atmStr || 0); gl.uniform1f(pr.u.uAtmTh, L.atmTh || 0);
     gl.uniform3fv(pr.u.uHaze2, L.haze2 || [0, 0, 0]);
-    gl.uniform4f(pr.u.uOpt, L.mode, (L.bump || 0) * (e.w / 2048) * 2.0, L.aux ? 1 : 0, L.limb || 0);
+    gl.uniform4f(pr.u.uOpt, L.mode, (e.photo ? (e.mini ? 0 : MAPS[id].z) : L.bump || 0) * (e.w / 2048) * 2.0, L.aux ? 1 : 0, L.limb || 0);
     const rg = L.ring;
     gl.uniform4f(pr.u.uRing, rg ? rg[0] : 0, rg ? rg[1] : 0, rg ? rg[2] : 0, Math.min(1, Math.max(0, (r - 60) / 500)));
     gl.uniform1f(pr.u.uReal, real);
-    gl.uniform1f(pr.u.uExpo, o.expo || 1); gl.uniform1f(pr.u.uFade, o.fade == null ? 1 : o.fade); gl.uniform1f(pr.u.uAmb, o.amb || 0.012);
+    gl.uniform1f(pr.u.uExpo, (o.expo || 1) * (e.photo ? MAPS[id].k : 1)); gl.uniform1f(pr.u.uFade, o.fade == null ? 1 : o.fade); gl.uniform1f(pr.u.uAmb, o.amb || 0.012);
     if (pr.u.uTime) gl.uniform1f(pr.u.uTime, performance.now() / 1000 + (self.__sunT || 0));
     if (pr.u.uSeed) gl.uniform3fv(pr.u.uSeed, L.seed || [0, 0, 0]);
     gl.uniform3fv(pr.u.uLc, o.lc || [1, 1, 1]);
@@ -652,13 +723,14 @@ export function createGL(canvas) {
 
   canvas.addEventListener('webglcontextlost', ev => { ev.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => {
-    lost = false; bodies.clear(); queue.length = 0; progs = {}; scene = null; holeP = null; DB = null; DB_TRIED = false; atlas = null; lensH = null; lensF = null; init(); resize(W, H, dpr);
+    lost = false; bodies.clear(); queue.length = 0; packs.length = 0; progs = {}; scene = null; holeP = null; DB = null; DB_TRIED = false; atlas = null; lensH = null; lensF = null; init(); resize(W, H, dpr);
   });
 
   init();
 
   return {
     setReal: n => { real = n; },
+    setHD: on => { hdOn = on; }, maps: () => [...bodies.values()].map(e => [e.key, e.w, e.photo, e.done]),
     holeOK, atlasBegin, atlasFace, atlasStore, atlasEnd, drawHole, holeInfo: () => hInfo,
     size: () => [W, H], skyDone: () => !!(sky && sky.done),
     setSky: n => { if ((n > 0) !== (skyM > 0) && sky) { sky.row = 0; sky.done = false; } skyM = n; },
@@ -677,7 +749,7 @@ export function createGL(canvas) {
     skyReady: () => sky.done,
     progress: () => {
       let t = sky.h, d = sky.row;
-      for (const e of bodies.values()) { const tot = e.h * (e.aux ? 2 : 1); t += tot; d += e.done ? tot : e.row + (e.pass ? e.h : 0); }
+      for (const e of bodies.values()) { if (e.mini || e.hd) continue; const tot = e.h * (e.aux ? 2 : 1); t += tot; d += e.done ? tot : e.row + (e.pass ? e.h : 0); }
       return d / t;
     },
     isLost: () => lost,

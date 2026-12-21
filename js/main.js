@@ -200,19 +200,19 @@ function gfxLevel() {
   if (!gfxAuto()) return +S.gfx;
   const v = +(localStorage.getItem('si-gfx-auto') ?? 3); return isNaN(v) ? 3 : v;
 }
-function applyGfx() { if (G && G.setGfx) G.setGfx(gfxLevel()); }
+function applyGfx() { const l = gfxLevel(); if (G && G.setGfx) G.setGfx(l); if (R && R.setHD) R.setHD(l >= 2); }
 // the interface: 'vector' (thin glowing lines, the default), three cassette-futurist terminals ('amber', 'phosphor',
 // 'schema') or 'print' (the 70s printed look). The page's colours and faces follow html[data-ui] (and html[data-dark] for
 // every style but print); this also recolours what is drawn on canvases: the marks over the view, the chart, the hangar.
 const UI_STYLE = {
   vector: { fg: { ink: '#02080b', cream: '#8af5ff', verm: '#ff4a3d', dred: '#b3261e', slate: '#3d8c97', ochre: '#ffd166', navy: '#1d5c8c' },
-    map: { cream: 0x8af5ff, verm: 0xff4a3d, slate: 0x2e7d87, soft: 0x5fb7c2 }, mono: '"Share Tech Mono", monospace', wire: [0x8af5ff, 0x02080b], bar: '#02080b' },
+    map: { cream: 0x8af5ff, verm: 0xffd166, slate: 0x2e7d87, soft: 0x5fb7c2 }, mono: '"Share Tech Mono", monospace', wire: [0x8af5ff, 0x02080b], bar: '#02080b' },
   amber: { fg: { ink: '#080403', cream: '#ffb347', verm: '#ff5233', dred: '#a52a17', slate: '#b4632a', ochre: '#ffd84a', navy: '#1f8a70' },
-    map: { cream: 0xffb347, verm: 0xff5233, slate: 0x8a4a1e, soft: 0xc98a48 }, mono: '"IBM Plex Mono", monospace', wire: [0xff9a3d, 0x080403], bar: '#080403' },
+    map: { cream: 0xffb347, verm: 0xffd84a, slate: 0x8a4a1e, soft: 0xc98a48 }, mono: '"IBM Plex Mono", monospace', wire: [0xff9a3d, 0x080403], bar: '#080403' },
   phosphor: { fg: { ink: '#010902', cream: '#4dff7c', verm: '#ff5a45', dred: '#a8281c', slate: '#1e8f45', ochre: '#c8ff4d', navy: '#145c30' },
     map: { cream: 0x4dff7c, verm: 0xd4ff5a, slate: 0x1e6f3a, soft: 0x3fbf66 }, mono: '"VT323 SI", monospace', wire: [0x4dff7c, 0x010902], bar: '#010902' },
   schema: { fg: { ink: '#040906', cream: '#a3ffc4', verm: '#ff4747', dred: '#8f1d1d', slate: '#3e7a55', ochre: '#ffb02e', navy: '#1d4a33' },
-    map: { cream: 0xa3ffc4, verm: 0xff4747, slate: 0x6e2a2a, soft: 0x5fae7c }, mono: '"JetBrains Mono", monospace', wire: [0xff5252, 0x040906], bar: '#040906' },
+    map: { cream: 0xa3ffc4, verm: 0xffb02e, slate: 0x6e2a2a, soft: 0x5fae7c }, mono: '"JetBrains Mono", monospace', wire: [0xff5252, 0x040906], bar: '#040906' },
   print: { fg: null, map: null, mono: '"Space Mono", monospace', wire: null, bar: '#15110e' }
 };
 // the order and the words in Settings › Interface
@@ -242,7 +242,7 @@ let ship = null; // the 3D ship's measurements: harpoon tips, engines, labelled 
 let rocks = [], dust = [], tethers = [], parts = [];
 let spawnT = 1, autoT = 4;
 let L = norm([-0.8, 0.45, 0.3]);
-let fx = { shake: 0, flash: 0 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
+let fx = { shake: 0, flash: 0, kick: [0, 0, 0], kv: [0, 0, 0], go: -99, come: -99 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
 const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, gbox: null, tab: 'sys', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
 
 // Opened from the Home Screen or in a browser tab (shown in Settings, to help with screen problems)
@@ -269,17 +269,29 @@ const wide = () => W > 760 && W > H;
 
 // ---------- composition ----------
 // Orbit view: the body fills the lower half; the parent planet appears in the sky (true angular size)
+// tx: how far the world's north leans away from us (radians); a0: which meridian faces us (longitude + 90 degrees); roll: its own lean on the screen
 const VIEW = {
-  terra: { tx: 0.7, a0: 1.75 }, lua: { tx: 0.45, a0: 1.57 }, venus: { tx: 0.4, a0: 0 }, marte: { tx: 0.95, a0: 0.35 },
-  mercurio: { tx: 0.5, a0: -1.4 }, ceres: { tx: 0.6, a0: -0.54 }, jupiter: { tx: 1.15, a0: 0.52 }, io: { tx: 1.05, a0: 3.4 },
-  europa: { tx: 0.9, a0: 3.1 }, ganimedes: { tx: 0.45, a0: -0.96 }, calisto: { tx: 0.7, a0: 0.59 }, saturno: { tx: -0.42, a0: 1, hero: 1 },
-  tita: { tx: 0.5, a0: 0 }, encelado: { tx: 1.75, a0: 0.3 }, urano: { tx: 0.45, a0: 0.7 }, miranda: { tx: 1.35, a0: 1.2 },
-  neptuno: { tx: 1.15, a0: 2.27 }, tritao: { tx: 1.25, a0: 0.4 }, plutao: { tx: 0.55, a0: 4.66 }, sol: { tx: 0.25, a0: 0.6 },
-  proxb: { tx: 0.35, a0: 0 }, barnb: { tx: 0.5, a0: 0.8 }, epserib: { tx: 1.1, a0: 0.4 }, tauf: { tx: 0.7, a0: 1.2 }, trap1e: { tx: 0.35, a0: 0 }
+  terra: { tx: -0.2, a0: 1.3 }, lua: { tx: 0.12, a0: 1.57 }, venus: { tx: 0.2, a0: 0 }, marte: { tx: 0.16, a0: 0.42 },
+  mercurio: { tx: -0.3, a0: -1.1 }, ceres: { tx: -0.25, a0: -0.4 }, jupiter: { tx: 0.24, a0: 0.75 }, io: { tx: 0.25, a0: 3.5 },
+  europa: { tx: 0.12, a0: 3.1 }, ganimedes: { tx: -0.2, a0: -0.96 }, calisto: { tx: -0.2, a0: 0.75 }, saturno: { tx: -0.42, a0: 1, hero: 1 },
+  tita: { tx: 0.3, a0: 0 }, encelado: { tx: 0.95, a0: 0.3 }, urano: { tx: -0.62, a0: 0.7, roll: 1.15 }, miranda: { tx: 1.05, a0: 1.2 },
+  neptuno: { tx: 0.3, a0: 2.35 }, tritao: { tx: 0.5, a0: 1.6 }, plutao: { tx: -0.32, a0: 4.75 }, sol: { tx: 0.25, a0: 0.6 },
+  proxb: { tx: 0.35, a0: 0 }, barnb: { tx: 0.5, a0: 0.8 }, epserib: { tx: 0.3, a0: 0.4 }, tauf: { tx: 0.3, a0: 1.2 }, trap1e: { tx: 0.35, a0: 0 }
 };
+// where the Sun stands at each world, seen from the ship's orbit: x to the right, y up, z towards us (below 0: beyond the world)
 const LIGHT = {
-  terra: [-0.85, 0.42, 0.28], saturno: [-0.6, 0.42, 0.62], urano: [-0.55, 0.45, 0.55], jupiter: [-0.75, 0.42, 0.45],
-  lua: [-0.7, 0.5, 0.45], encelado: [-0.6, 0.45, 0.5], plutao: [-0.7, 0.45, 0.5]
+  terra: [-0.82, 0.4, 0.36], lua: [-0.85, 0.32, 0.36], mercurio: [-0.66, 0.34, 0.6], venus: [-0.74, 0.4, -0.12], marte: [-0.66, 0.3, 0.68],
+  ceres: [-0.75, 0.38, 0.5], jupiter: [-0.68, 0.3, 0.66], io: [-0.62, 0.26, 0.72], europa: [-0.76, 0.4, 0.42], ganimedes: [-0.66, 0.34, 0.62], calisto: [-0.8, 0.36, 0.36],
+  saturno: [-0.6, 0.42, 0.62], tita: [-0.8, 0.36, 0.12], encelado: [-0.72, 0.42, 0.42], urano: [-0.6, 0.38, 0.66], miranda: [-0.8, 0.36, 0.4],
+  neptuno: [-0.62, 0.32, 0.66], tritao: [-0.64, 0.3, 0.64], plutao: [-0.62, 0.36, 0.64]
+};
+// what lies behind each world: the galactic longitude and latitude at the middle of the screen, and how the Milky Way leans there.
+// All real places on the sky, a different stretch for each world: the ship's orbit can face any way
+const SKYAT = {
+  terra: [8, 17, -24], lua: [284, 13, 18], mercurio: [195, 42, 0], venus: [78, -14, 32], marte: [206, -13, 38], ceres: [163, -27, -30],
+  jupiter: [332, -13, 48], io: [354, 17, -58], europa: [121, -20, 25], ganimedes: [48, 12, -48], calisto: [300, 9, -34], saturno: [25, -15, 14],
+  tita: [2, -7, 80], encelado: [280, -30, 30], urano: [103, 13, -36], miranda: [303, -36, 0], neptuno: [265, -9, -22], tritao: [70, 5, 66],
+  plutao: [12, -16, 36], sol: [90, 60, 0], heliopausa: [16, 9, 22]
 };
 // at the Sun the light comes from the star ahead of the ship's nose
 const orbitLight = id => id === 'sol' ? norm(M3.mv(Q0, [1, 0, 0]).map((x, i) => x + [0, 0.15, 0.1][i])) : norm(LIGHT[id] || [-0.72, 0.42, 0.55]);
@@ -306,7 +318,7 @@ function orbitPoses(id) {
   if (!LOOK[id]) return out;
   const n = noseAt(), r = VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (b.kind === 'moon' ? 0.3 : 0.36);
   if (b.kind === 'moon') out.push({ id: b.parent, ...parentPose(id, n, r), z: 0 });
-  out.push({ id, x: n.x, y: n.y, R: r, z: 1, tx: VIEW[id].tx, roll: 0.15 * (b.tilt || 0) * Math.PI / 180 });
+  out.push({ id, x: n.x, y: n.y, R: r, z: 1, tx: VIEW[id].tx, roll: VIEW[id].roll != null ? VIEW[id].roll : 0.15 * (b.tilt || 0) * Math.PI / 180 });
   return out;
 }
 const tripP = () => S.trip ? clamp((Date.now() - S.trip.t0) / S.trip.dur, 0, 1) : 0;
@@ -464,13 +476,13 @@ const ARTP = {
   0: { mode: 0, spk: 0, spkS: 1, bloomK: 0, thr: 0.55 },
   1: { mode: 1, spk: 1, spkS: 4, bloomK: 0.75, thr: 0.4, relief: 0.9 },
   2: { mode: 2, spk: 3, spkS: 2.2, bloomK: 1.0, thr: 0.38, relief: 0.45 },
-  3: { mode: 3, spk: 2, spkS: 4.5, bloomK: 0.6, thr: 0.5, relief: 1.0, halo: 0.45 }
+  3: { mode: 3, spk: 2, spkS: 3.2, bloomK: 0.6, thr: 0.5, relief: 0.3, halo: 0.45 }
 };
 window.__artO = window.__artO || {};
 function artFrame(still) {
   const P = Object.assign({}, ARTP[ART] || ARTP[3]);
   const lv = gfxLevel();
-  if (lv < 2) { P.bloomK = 0; P.halo = 0; P.spk = 0; P.relief = (P.relief || 0) * 0.5; }   // the slow levels skip the glow passes
+  if (lv < 2) { P.bloomK = 0; P.halo = 0; P.spk = 0; P.relief = (P.relief || 0) * 0.5; P.lite = true; }   // the slow levels skip the glow passes
   else if (S.halo === false) { P.bloomK = 0; P.halo = 0; }                                    // Settings: no glow round bright light
   let zoom = 0;
   const nz = noseAt();
@@ -510,6 +522,25 @@ const CK_YAW = 2.6, CK_UP = 1.25, CK_DOWN = -0.95;
 const ckReady = () => !!(ship && ship.eye);
 // the same field of view as the cockpit pictures on the iPad (about 100° across), scaled by the screen's area
 const ckFocal = () => 470 * Math.sqrt((W * H) / (1158 * 756));
+// ---------- weight: the camera is held on a soft spring ----------
+// A catch tugs it, a departure lets the ship pull ahead before it follows, an arrival starts close and drifts back
+// to show where you are. With "reduce motion" on in the system, none of this moves
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const wob = (s, a) => Math.sin(t * 37 + s) * 0.5 + Math.sin(t * 23.3 + s * 2.1) * 0.35 + Math.sin(t * 61.7 + s * 3.7) * 0.15 * a;
+function tug(dir, k) { if (calm.matches) return; const l = vlen(dir) || 1; for (let i = 0; i < 3; i++) fx.kv[i] += dir[i] / l * k; }
+function springStep(dt) {
+  const n = Math.max(1, Math.ceil(dt / 0.016)), h = dt / n;
+  for (let j = 0; j < n; j++) for (let i = 0; i < 3; i++) { fx.kv[i] += (-120 * fx.kick[i] - 9 * fx.kv[i]) * h; fx.kick[i] += fx.kv[i] * h; }
+}
+const smooth = u => { u = clamp(u, 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+const surge = u => u <= 0 || u >= 1 ? 0 : u < 0.28 ? smooth(u / 0.28) : 1 - smooth((u - 0.28) / 0.72);
+// dust and chips off a rock, in the 3D scene: k scales the amount
+function shed(o, k, opt = {}) {
+  if (!G || !G.dust || !(o.z > 0.3)) return;
+  const r = Math.max(0.35, o.rad * (o.scale || 1)), ty = o.type === 'rubble' ? 'C' : o.type;
+  if (opt.dust !== 0) G.dust({ p: opt.p || o.p, v: o.v, n: Math.round((opt.dust || 10) * k), r: r * 0.7, sp: r * (opt.sp || 1.1), s: r * (opt.s || 0.9), life: opt.life || 1.5, type: ty, dir: opt.dir }, t);
+  if (opt.chips) G.chips({ p: opt.p || o.p, v: o.v, n: Math.round(opt.chips * k), r: r * 0.6, sp: r * (opt.sp || 1.1) * 1.6, s: r * 0.13, life: (opt.life || 1.5) * 1.3, type: ty, dir: opt.dir }, t);
+}
 function setCockpit(on) {
   on = !!on && ckReady();
   if (on === ck.on) return;
@@ -524,8 +555,12 @@ function camStep(dt) {
   const k = 1 - Math.exp(-dt * 2.4);
   cam3.az += (cam3.taz - cam3.az) * k; cam3.el += (cam3.tel - cam3.el) * k; cam3.dk += (cam3.tdk - cam3.dk) * k;
   const e = ease(hang.z), c = comp().ship;
-  const az = cam3.az + wrapPi(hAz() + hang.daz - cam3.az) * e, el = lerp(cam3.el, hEl() + hang.del, e), dist = lerp(d0() * cam3.dk, hang.dist * hang.dk, e);
-  const T = shipT(); if (fx.shake > 0) for (let i = 0; i < 3; i++) T[i] += (rnd() - 0.5) * fx.shake * 0.3;
+  const still = calm.matches, go = still ? 0 : surge((t - fx.go) / 5), cu = still ? 1 : smooth((t - fx.come) / 5.5), sh = still ? 0 : fx.shake * fx.shake;
+  const az = cam3.az + wrapPi(hAz() + hang.daz - cam3.az) * e + (1 - cu) * 0.3 * (1 - e), el = lerp(cam3.el, hEl() + hang.del, e) - (1 - cu) * 0.08 * (1 - e);
+  const dist = lerp(d0() * cam3.dk * (1 - 0.5 * (1 - cu)) * (1 - 0.12 * go), hang.dist * hang.dk, e);
+  const T = shipT(), D1 = dist * (1 - e); springStep(dt);
+  T[0] -= go * D1 * 0.11;
+  for (let i = 0; i < 3; i++) T[i] += fx.kick[i] * D1 + (sh > 0 ? wob(i * 7, 1) * sh * dist * 0.006 : 0);
   Object.assign(CV, viewAt(az, el, dist, lerp(c[0], hang.pc[0], e), lerp(c[1], hang.pc[1], e), T));
   // into the cockpit: over the canopy and down into the seat; the head turns as you drag
   if (ck.on && !ckReady()) ck.on = false;
@@ -536,7 +571,7 @@ function camStep(dt) {
     const E = ck.p * ck.p * (3 - 2 * ck.p), by = bobY();
     const P2 = [ship.eye[0], ship.eye[1] + by, ship.eye[2]], P1 = [P2[0] - 3.2, P2[1] + 2.2, P2[2]], P0 = CV.pos, u = 1 - E;
     CV.pos = [0, 1, 2].map(i => u * u * P0[i] + 2 * u * E * P1[i] + E * E * P2[i]);
-    const azI = -Math.PI / 2 + ck.yaw, elI = -ck.pitch;
+    const azI = -Math.PI / 2 + ck.yaw + wob(1, 1) * sh * 0.004 + fx.kick[2] * 0.25, elI = -ck.pitch + wob(9, 1) * sh * 0.005 + fx.kick[1] * 0.25;
     CV.rows = camBasis(az + wrapPi(azI - az) * E, lerp(el, elI, E));
     CV.f = lerp(CV.f, ckFocal() * ck.zoom, E); CV.cx = lerp(CV.cx, W / 2, E); CV.cy = lerp(CV.cy, H / 2, E);
   }
@@ -965,7 +1000,8 @@ function segDist3(p, a, b) {
 }
 function attach(q, o) {
   if (o.type === 'rubble' || o.split) o = scatter(o);
-  else puff(o.x, o.y, 9, F.CREAM, 60);
+  else { const d = vnorm(vsub(tipW(q.tip), o.p)); shed(o, 1, { p: vadd(o.p, vsc(d, o.rad * 0.8)), dust: 9, chips: 4, dir: vsc(d, 0.7), sp: 0.9 }); }
+  if (!q.auto) tug(vsub(o.p, tipW(q.tip)), clamp(0.05 + o.mass / 900, 0.05, 0.22));
   q.rock = o; o.state = 'reel'; q.phase = 'reel'; q.k = 0; q.p0 = o.p.slice(); q.v0 = o.v.slice(); q.ten = 0;
   q.heavy = !!o.heavy; q.dur = q.heavy ? clamp(0.8 + o.mass / 150, 1.6, 4) : 0.8;
   if (q.heavy && !q.auto && !S.hints.heavy) { S.hints.heavy = 1; hint('Heavy rock: tap it to pull it in faster. Not too fast, or the beam loses its hold.', 6000); }
@@ -986,7 +1022,7 @@ function scatter(o) {
       vr: (rnd() - 0.5) * 2, seed: 1 + Math.floor(rnd() * 1e6), state: 'free', x: o.x, y: o.y, z: o.z, r: 0, age: 0, stream: o.stream }));
   }
   o.state = 'gone';
-  for (let i = 0; i < (comet ? 30 : 16); i++) { const a = rnd() * 6.283, v = 20 + rnd() * (comet ? 110 : 70); parts.push({ x: o.x, y: o.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.6 + rnd() * (comet ? 1 : 0.6), s: 2, col: F.CREAM }); }
+  shed(o, 1, { dust: comet ? 44 : 30, chips: comet ? 10 : 18, sp: comet ? 1.9 : 1.3, s: comet ? 1.5 : 1.1, life: 2.6 });
   const key = comet ? 'comet' : 'rubble', isNew = !S.seen[key]; S.seen[key] = 1; S.tc[key] = (S.tc[key] || 0) + 1;
   fx.shake = Math.max(fx.shake, 0.35); buzz([20, 30, 20]);
   floatText((isNew ? 'New · ' : '') + (comet ? 'Comet nucleus · fragile' : 'Rubble pile'), [(comet ? 'Broke into ' : 'Scattered into ') + n + ' pieces', 'Catch them all: +50%'], o.x + 14, o.y - 60, false);
@@ -1215,12 +1251,12 @@ function capture(o, tip, auto) {
   if (o.spec) collect(o.spec, 'C', o.mass, o, y);
   else floatText((isNew ? 'New type · ' : '') + (o.big ? 'Big stone · ' : '') + (o.stream ? o.stream.name + ' · ' + ROCKS[o.type].code + '-type' : ROCKS[o.type].short), lines.length ? lines : ['Nothing worth keeping'], sx + 16, sy - 30 - lines.length * 22);
   const col = o.spec ? F.OCHRE : o.type === 'ice' || o.type === 'comet' ? F.CREAM : o.type === 'M' ? F.OCHRE : F.VERM;
-  for (let i = 0; i < (o.spec ? 36 : 18); i++) {
-    const a = rnd() * 6.283, v = 30 + rnd() * 110;
-    parts.push({ x: o.x, y: o.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.5 + rnd() * 0.7, s: 2 + (rnd() < 0.3) * 1.5, col: i % 3 ? col : F.CREAM });
-  }
-  // the cargo flies home: to the counters in orbit, into the hold while the counters are put away
-  for (let i = 0; i < 8; i++) parts.push({ x: sx, y: sy, vx: 0, vy: 0, t: 0, life: 0.9 + i * 0.05, s: 3, col: i % 2 ? col : F.VERM, fly: i, hold: hudOff });
+  // what is left of the rock goes to dust at the pod, and the cargo flies to the counters it adds to
+  // (into the hold while the counters are put away)
+  { const tp = tipW(tip), r = Math.max(0.5, o.rad * 0.5); if (G && G.dust && o.z > 0.3) { G.dust({ p: tp, n: o.spec ? 16 : 9, r: r * 0.3, sp: r * 1.6, s: r * 0.9, life: 0.9, type: o.type }, t); G.chips({ p: tp, n: o.spec ? 9 : 5, r: r * 0.2, sp: r * 2.4, s: r * 0.1, life: 1, type: o.type }, t); }
+    if (!auto) tug(vsub(tp, shipT()), 0.07); }
+  { let k = 0; for (const [r, min, to, c] of [['metal', 0.05, 'cMetal', F.OCHRE], ['ice', 0.05, 'rIce', '#cfeaff'], ['rare', 0.004, 'rRare', '#cda4ff']]) { if (!(y[r] > min)) continue;
+      const n = auto ? 3 : 7; for (let i = 0; i < n; i++, k++) parts.push({ x: sx, y: sy, vx: 0, vy: 0, t: -k * 0.035, life: 0.95 + rnd() * 0.15, s: 2, col: c, fly: i, to, last: i === 0, hold: hudOff, bend: (rnd() - 0.5) * 120 }); } }
   if (!S.hints.tap && !auto) { S.hints.tap = 1; hint(''); }
   play('grab', auto);
   updateHUD(true);
@@ -1322,7 +1358,8 @@ function deflect(q, o) {
   q.phase = 'miss'; q.lock = null;
   S.defl = (S.defl || 0) + 1;
   fx.flash = Math.max(fx.flash, 0.45); fx.shake = Math.max(fx.shake, 0.5); play('grab'); sfx.thud(); buzz([30, 30, 60]);
-  puff(o.x, o.y, 26, F.VERM, 120);
+  puff(o.x, o.y, 12, F.VERM, 120);
+  { const d = vnorm(vsub(tipW(q.tip), o.p)); shed(o, 1, { p: vadd(o.p, vsc(d, o.rad * 0.8)), dust: 26, chips: 14, dir: vsc(d, 0.8), sp: 1.5, life: 2.2 }); tug(vsub(o.p, shipT()), 0.12); }
   bumpStreak(o);
   floatText('Deflected', ['It will miss the ship', 'Catch it for the ore'], o.x + 16, o.y - 56, false);
   goalAdd('deflect');
@@ -1334,7 +1371,9 @@ function impact(o) {
   o.state = 'gone'; o.haz = null; S.hits = (S.hits || 0) + 1;
   fx.shake = 1.5; fx.flash = 1; play('alarm', true); sfx.thud(); buzz([140, 50, 220]);
   const [x0, y0, x1, y1] = shipRect(), x = (x0 + x1) / 2, y = (y0 + y1) / 2;
-  puff(x, y, 46, F.VERM, 190); puff(x, y, 20, F.OCHRE, 90);
+  puff(x, y, 24, F.VERM, 190); puff(x, y, 12, F.OCHRE, 90);
+  if (G && G.dust) { const c = shipT(); G.dust({ p: c, n: 26, r: 2, sp: 5, s: 2.6, life: 1.8, type: o.type }, t); G.chips({ p: c, n: 26, r: 2, sp: 6, s: 0.2, life: 2, type: o.type }, t); }
+  tug(vsub(shipT(), o.p), 0.35);
   endStreak(true);
   const ls = [lost.metal > 0.05 && '−' + fT(lost.metal) + ' metal', lost.ice > 0.05 && '−' + fT(lost.ice) + ' ice', lost.rare > 0.004 && '−' + fKg(lost.rare) + ' rare metals'].filter(Boolean);
   floatText('Impact · ' + UPG.shield.lv[lv - 1].n + ' held', ls.length ? ls : ['No cargo to lose'], x0, y0 - 70, false);
@@ -1594,7 +1633,7 @@ function departStar(to) {
   S.skyOff = (S.skyOff + turn) % 1; skyTurn = { d: turn, t0: t };
   rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
   closeSheets(); closeHangar(true);
-  play('depart'); fx.shake = 1;
+  play('depart'); fx.shake = 1.15; fx.go = t;
   if (!S.hints.rel) { S.hints.rel = 1; hint('Near the speed of light the stars crowd ahead of you, bluer, and fade behind you. Your clock runs slower than Earth\u2019s.', 9000); }
   save(); updateHUD(true);
 }
@@ -1622,7 +1661,7 @@ function depart(to, kind) {
   rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
   if (!storm.phase) storm.next = Math.min(storm.next, 12 + rnd() * 13);
   closeSheets(); closeHangar(true);
-  play('depart'); fx.shake = 1;
+  play('depart'); fx.shake = 1.15; fx.go = t;
   if (!S.hints.tap) hint('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.');
   else if (op.now > op.was) hint('Outpost left behind. Legacy ' + op.now + '%: every module now makes ' + op.now + '% more.', 6000);
   save(); updateHUD(true);
@@ -1636,7 +1675,7 @@ function arrive() {
   hazT = hazGap();
   if (isV2(tr.to)) queueHere(tr.to); else queueFor(tr.to, auOf(tr.to));
   closeHangar(true); menu(false);
-  play('arrive'); hint('');
+  play('arrive'); hint(''); fx.come = t; fx.shake = Math.max(fx.shake, 0.6);
   showCard(tr.to, tr);
   save(); updateHUD(true);
   prefetch();
@@ -1755,7 +1794,7 @@ function update(dt) {
         else { q.k += dt / 0.8; e = q.k * q.k; }
         o.p = vadd(q.p0, vsc(vsub(tp, q.p0), Math.min(1, e)));
         // grains shake loose on the way in
-        if (o.z > 0.3 && rnd() < dt * 16) parts.push({ x: o.x + (rnd() - 0.5) * o.r, y: o.y + (rnd() - 0.5) * o.r, vx: (rnd() - 0.5) * 30, vy: (rnd() - 0.5) * 30, t: 0, life: 0.35 + rnd() * 0.4, s: 1.5, col: F.CREAM });
+        if (rnd() < dt * 22) shed(o, 1, { dust: 1, chips: rnd() < 0.2 ? 1 : 0, dir: vsc(vnorm(vsub(o.p, tp)), 0.5), sp: 0.7, s: 0.55, life: 1.2 });
         o.scale = 1 - 0.75 * Math.min(1, e);
         if (q.k >= 1) { q.phase = 'done'; o.state = 'gone'; capture(o, q.tip, q.auto); }
       }
@@ -1764,15 +1803,20 @@ function update(dt) {
   tethers = tethers.filter(q => q.phase !== 'done');
   pruneRocks(o => o.state !== 'gone');
   // particles; in orbit some fly down to the resources
-  const bot = parts.some(p => p.fly != null && !p.hold) ? $('cMetal').getBoundingClientRect() : null, sr = ship && parts.some(p => p.hold) ? shipRect() : null;
+  const box = {}, spot = p => {
+    if (p.hold) { const r = box.ship || (box.ship = ship ? shipRect() : [W / 2, H / 2, W / 2, H / 2]); return [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; }
+    const r = box[p.to] || (box[p.to] = $(p.to).getBoundingClientRect()); return [r.left + r.width / 2, r.top + r.height / 2];
+  };
   for (const p of parts) {
     p.t += dt;
-    if (p.fly != null && (p.hold ? sr : bot)) {
-      const k = clamp((p.t - p.fly * 0.03) / p.life, 0, 1), e = k * k;
-      if (p.sx == null) { p.sx = p.x + (rnd() - 0.5) * 40; p.sy = p.y + (rnd() - 0.5) * 40; }
-      const tx = p.hold ? (sr[0] + sr[2]) / 2 + (p.fly - 4) * 3 : (bot.left + bot.right) / 2 + (p.fly - 4) * 6, ty = p.hold ? (sr[1] + sr[3]) / 2 : bot.bottom - 6;
-      p.x = lerp(p.sx, tx, e); p.y = lerp(p.sy, ty, e) - Math.sin(k * 3.14) * (p.hold ? 18 : 40);
-    } else { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.97; p.vy *= 0.97; }
+    if (p.to) {
+      if (hang.open || hudOff) { p.t = p.life; continue; }   // no counter on screen to fly to
+      if (p.t < 0) continue;
+      const k = clamp(p.t / p.life, 0, 1); if (p.sx == null) { p.sx = p.x; p.sy = p.y; }
+      const [tx, ty] = spot(p), at = k => { const e = k * k * (1.6 - 0.6 * k), m = Math.sin(k * Math.PI), dx = tx - p.sx, dy = ty - p.sy, l = Math.hypot(dx, dy) || 1; return [lerp(p.sx, tx, e) - dy / l * m * p.bend, lerp(p.sy, ty, e) + dx / l * m * p.bend]; };
+      [p.x, p.y] = at(k); p.tail = [at(Math.max(0, k - 0.05)), at(Math.max(0, k - 0.1))];
+      if (k >= 1 && p.last && !p.hold) landed(p.to);
+    } else { p.x += p.vx * dt; p.y += p.vy * dt; }
   }
   parts = parts.filter(p => p.t < p.life);
   streakStep();
@@ -2089,9 +2133,20 @@ function slerpRot(A, B, e) {
 const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 // Which way the whole sky faces. In the Solar System only its turn about the pole matters (null).
 // Heading for another star, the ship points at it: its real direction is straight ahead.
-function skyMat() {
-  if (!S.trip) return isV2(S.loc) ? S.skyM || null : null;
-  if (!S.trip.star) return null;
+// the turn of the sky that puts a world's stretch of it behind the ship, with a very slow sway
+function skyBehind(id, lon) {
+  const a = SKYAT[id]; if (!a || !P0C) return null;
+  const f = skyW(skyOfGal(a[0], a[1]), lon), n = skyW(skyOfGal(0, 90), lon), g = a[2] * Math.PI / 180, w = 0.05 * Math.sin(t * 0.013);
+  const u = vnorm(vsub(n, vsc(f, vdot(n, f)))), r = vcross(f, u), c = Math.cos(g), k = Math.sin(g);
+  const X = vadd(vsc(r, c), vsc(u, k)), Y = vsub(vsc(u, c), vsc(r, k)), cw = Math.cos(w), sw = Math.sin(w), Zb = vsc(f, -1);
+  return M3.mul(M3.tr(P0C()), [vadd(vsc(X, cw), vsc(Zb, sw)), Y, vsub(vsc(Zb, cw), vsc(X, sw))]);
+}
+function skyMat(lon = 2 * Math.PI * (skyNow() - 0.25)) {
+  if (!S.trip) return isV2(S.loc) ? S.skyM || null : skyBehind(S.loc, lon);
+  if (!S.trip.star) {
+    const A = skyBehind(S.trip.from, lon), B = skyBehind(S.trip.to, lon);     // the ship slowly turns to its new course
+    return A && B ? slerpRot(A, B, ease(tripP())) : A || B;
+  }
   const tr = S.trip, u = vnorm(vsub(PX(tr.to), PX(tr.from)));
   const M1 = rotTo(skyW(u, 2 * Math.PI * (skyNow() - 0.25)), velW());
   if (!skyTurn) return M1;
@@ -2171,8 +2226,9 @@ function drawChartWorlds() {
     if (b.R < 0.6) continue;
     const v = VIEW[b.id] || { a0: 0 }, mini = !(R.readyFull && R.readyFull(b.id));
     if (b.id === 'sol') R.drawSun(b.x, b.y, 1, b.R * 0.8, 0.4, [1, 0.5, 0.14]);
-    // a touch of light on the night side, so a world seen against the Sun still shows its face on the chart
-    R.drawBody(b.id, b.x, b.y, b.R, { spin: v.a0 + tt * 0.05 * (BODIES[b.id].spin || 1), L: b.L, B: b.B, expo: 1.0, mini, amb: 0.07 });
+    // on the chart every world shows a lit face: one between us and the Sun would be a black disc, so its light comes round the side
+    let Lc = b.L; if (Lc[2] < 0.5) { const m = Math.hypot(Lc[0], Lc[1]) || 1, k = 0.866 / m; Lc = [Lc[0] * k, Lc[1] * k, 0.5]; }
+    R.drawBody(b.id, b.x, b.y, b.R, { spin: v.a0 + tt * 0.05 * (BODIES[b.id].spin || 1), L: Lc, B: b.B, expo: 1.0, mini, amb: 0.05 });
   }
 }
 function render() {
@@ -2195,7 +2251,7 @@ function render() {
         const C = camRot(view.pitch, view.yaw), V = M3.mul(view.C0, M3.tr(C));
         const hv = holeOf(view.id) && holeOn();
         // a black hole is looked at through a long lens: the zoom changes the lens, not the size of a globe
-        const cam = { C, lon: view.lon, M: skyMat(), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
+        const cam = { C, lon: view.lon, M: skyMat(view.lon), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
         if (hv) { skyDraw(cam, 0.9, [1, 1, 1], 0.9, 0); holeView(cam, C, view.id); R.finish(0); $('vMsg').hidden = true; F.clear(); return; }
         R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
@@ -2287,7 +2343,7 @@ function render() {
     G.setCam(CV.pos, CV.rows, CV.f, CV.cx, CV.cy);
     // the Sun sits a little ahead of the ship in the usual view; the key light is swung toward the camera so
     // the side you see first is lit, and fixed in the world, so circling round shows the night side
-    const Lk = norm([L[0], L[1], L[2] + 1.15]);
+    const Lk = norm([L[0], L[1], L[2] + 0.7]);
     if (G.gfx() >= 1) {
       // the world ahead lights the ship in its own colour; on a trip only as it gets close
       const bc = BODY_COLOR[S.trip ? S.trip.to : S.loc] || [0.6, 0.6, 0.6], mx = Math.max(...bc);
@@ -2311,7 +2367,6 @@ function render() {
   F.clear();
   if (mapOpen) return;
   const ctx = F.getCtx();
-  if (fx.shake > 0) ctx.translate((rnd() - 0.5) * fx.shake * 4, (rnd() - 0.5) * fx.shake * 4);
   const rockA = 1 - hz;
   if (rockA > 0.02 && ship) {
     drawGrit(rockA);
@@ -2383,7 +2438,7 @@ function render() {
     hang.box = shipRect(CV);
   }
   F.drawParticles(parts);
-  if (fx.flash > 0) F.flash(fx.flash * 0.55);
+  if (fx.flash > 0) F.flash(fx.flash * fx.flash * (calm.matches ? 0.08 : 0.2));
 }
 
 // the menu button carries a dot for unread letters or for something to build; the Ship item says so too
@@ -2397,12 +2452,13 @@ function syncDots() {
 
 const QSTEPS = [2, 1.5, 1.25, 1];
 let playShown = -1;
+let held = false; // tests only: the clock moves by hand
 function frame(now) {
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
   // time played: only while the game is open and a mission has begun
   if (S.started && !document.hidden && raw > 0) { const d = Math.min(1, raw); S.played = (S.played || 0) + d; S.playedAll = (S.playedAll || 0) + d; }
   if (!$('sheetSet').hidden && Math.floor(S.played / 60) !== playShown) showPlayed();
-  try { update(dt); render(); } catch (e) { console.error(e); }
+  try { if (!held) { update(dt); render(); } } catch (e) { console.error(e); }
   // keep the frame rate up: render the planets at a lower resolution if frames are slow
   slow = dt > 0.03 ? slow + dt : Math.max(0, slow - dt * 0.5);
   // beside a black hole: frames that stay quick for a while earn the finer level back (a few times a session at most)
@@ -2461,6 +2517,8 @@ function peek(on) {
 // the HUD title shrinks to stay clear of the buttons
 
 // a counter that has just grown flashes
+// a counter lights up for a moment when cargo reaches it
+function landed(id) { const e = $(id), b = id === 'cMetal' ? e : e.closest('.r') || e; b.classList.remove('lit'); void b.offsetWidth; b.classList.add('lit'); }
 function setRes(id, tx, v) {
   const e = $(id);
   if (e._v != null && v > e._v + Math.max(0.05, e._v * 0.002) && S.started) { e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); }
@@ -2470,6 +2528,7 @@ function updateHUD(full) {
   const cap = UPG.tank.lv[S.lv.tank - 1].cap;
   $('rProp').textContent = nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' t';
   $('rPropBar').style.width = clamp(S.res.prop / cap * 100, 0, 100) + '%';
+  $('rProp').closest('.r').classList.toggle('low', S.res.prop < cap * 0.12);
   setRes('rIce', fT(S.res.ice), S.res.ice); setRes('rRare', fKg(S.res.rare), S.res.rare);
   // the counter: metal, and what the modules make every second
   { const e = $('cMetal'), tx = fT(S.res.metal); if (e.textContent !== tx) e.textContent = tx; if (metalBump) { metalBump = false; e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); } }
@@ -3013,17 +3072,22 @@ function buy(k) {
 }
 
 // ----- arrival card -----
+// the arrival card: one fact in full, the others a tap away (they are all in the catalogue too)
+function cardFacts(list, all) {
+  const li = a => a.map(f => `<li>${f}</li>`).join('');
+  $('cFacts').innerHTML = li(all ? list : list.slice(0, 1)); $('cFacts').classList.toggle('lead', !all);
+  $('cFacts2').innerHTML = all ? '' : li(list.slice(1)); $('cMore').hidden = all || list.length < 2; $('cMore').open = false;
+}
+const cardData = rows => { $('cData').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(''); };
 function showCard(id, tr) {
   const b = BODIES[id], au = auOf(id);
   if (b.v2) { showCard2(id, tr); return; }
-  $('cKick').textContent = `Arrived · day ${nf(Math.floor(S.days) + 1, 0)} · age ${nf(Math.floor(S.age + S.days / 365.25), 0)}`;
+  $('cKick').textContent = `Arrived · day ${nf(Math.floor(S.days) + 1, 0)}`;
   $('cName').textContent = b.name;
   $('cSub').textContent = b.sub;
-  $('cTrip').textContent = tr ? `${fDays(tr.days)} · ${fKm(tr.dist)} · ${fDate(S.born + S.days * 864e5)}` : '';
-  $('cFacts').innerHTML = b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
-  $('cData').innerHTML = [['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], b.R ? ['Diameter', nf(b.R * 2, 0) + ' km'] : ['Voyager 1', 'Aug 2012'],
-    ['Age', nf(Math.floor(S.age + S.days / 365.25), 0)], ['Propellant', fT(S.res.prop)], ['Objects caught', nf(S.caught, 0)]]
-    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  $('cTrip').textContent = tr ? `${fDays(tr.days)} · ${fKm(tr.dist)}` : '';
+  cardFacts(b.facts);
+  cardData([['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], b.R ? ['Diameter', nf(b.R * 2, 0) + ' km'] : ['Voyager 1', 'Aug 2012']]);
   $('cGo').textContent = id === 'heliopausa' ? 'See the end' : 'Continue';
   $('cView').hidden = !canView(id);
   $('card').hidden = false;
@@ -3033,14 +3097,12 @@ function showCard(id, tr) {
 }
 function showCard2(id, tr) {
   const b = BODIES[id], age = Math.floor(ageNow()), w = WORLD[id];
-  $('cKick').textContent = `Arrived · age ${nf(age, 0)} · on Earth ${earthYear()}`;
+  $('cKick').textContent = `Arrived · age ${nf(age, 0)}`;
   $('cName').textContent = b.name;
   $('cSub').textContent = b.sub + (b.kind === 'exo' ? ' · artist\u2019s impression' : '');
   $('cTrip').textContent = tr && tr.pr ? `${fYears(tr.pr.tau)} on board · ${fYears(tr.pr.te)} on Earth · ${fLy(tr.pr.d)}` : '';
-  $('cFacts').innerHTML = b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
-  const first = b.star && !b.deep ? ['Star', b.star.name] : w.rows[0];
-  $('cData').innerHTML = [['From the Sun', fLy(b.ly)], ['Light from home takes', fYears(b.ly)], first, ['Age', nf(age, 0)], ['On Earth', earthYear()], ['Objects caught', nf(S.caught, 0)]]
-    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  cardFacts(b.facts);
+  cardData([['From the Sun', fLy(b.ly)], b.star && !b.deep ? ['Star', b.star.name] : w.rows[0], ['On Earth', earthYear()]]);
   $('cGo').textContent = id === 'andromeda' ? 'See the end' : 'Continue';
   $('cView').hidden = !canView(id);
   $('card').hidden = false; $('card').scrollTop = 0;
@@ -3062,9 +3124,8 @@ function showEnd() {
   $('cName').textContent = 'Interstellar space';
   $('cSub').textContent = 'Beyond the reach of the solar wind';
   $('cTrip').textContent = `You left Earth at ${S.age} aboard the ${S.ship} and reached the edge of the Solar System at ${nf(Math.floor(age), 0)}.`;
-  $('cFacts').innerHTML = ['The Voyager 1 and 2 probes, launched in 1977, are the only human-made objects to have come this far.', 'Even at their speed, the nearest star is more than 70,000 years away.',
-    'Volume II begins: the journey to the stars. Fusion and antimatter engines, and the shields to survive them, are now open in the hangar.']
-    .map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
+  cardFacts(['The Voyager 1 and 2 probes, launched in 1977, are the only human-made objects to have come this far.', 'Even at their speed, the nearest star is more than 70,000 years away.',
+    'Volume II begins: the journey to the stars. Fusion and antimatter engines, and the shields to survive them, are now open in the hangar.'], true);
   $('cData').innerHTML = [['Worlds visited', nf(S.visited.length - 1, 0)], ['Objects caught', nf(S.caught, 0)], ['Years away', nf((S.days / 365.25), 1)]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('cGo').textContent = 'Continue'; $('cView').hidden = true;
@@ -3078,10 +3139,9 @@ function showFinale() {
   $('cName').textContent = 'Andromeda';
   $('cSub').textContent = 'Two and a half million light-years from home';
   $('cTrip').textContent = `You left Earth at ${S.age} aboard the ${S.ship} and reached another galaxy at ${nf(Math.floor(age), 0)}. On Earth, ${fYears(ey)} have passed.`;
-  $('cFacts').innerHTML = ['The Milky Way you see behind you is light that left it 2.5 million years ago, around the time our ancestors in Africa were making some of the first stone tools.',
+  cardFacts(['The Milky Way you see behind you is light that left it 2.5 million years ago, around the time our ancestors in Africa were making some of the first stone tools.',
     `By the ship's clock your whole journey took ${fYears(onboard)}. The difference is real: the same effect that GPS satellites correct for every day.`,
-    'No one knows how to build the engine that brought you here. Everything else on the way was real.']
-    .map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${f}</span></li>`).join('');
+    'No one knows how to build the engine that brought you here. Everything else on the way was real.'], true);
   $('cData').innerHTML = [['Worlds visited', nf(S.visited.length - 1, 0)], ['Light-years', nf(S.ly || 0, 0)], ['Years on board', nf(onboard, 1)], ['Years on Earth', fYears(ey)], ['Objects caught', nf(S.caught, 0)]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('cGo').textContent = 'Close'; $('cView').hidden = true;
@@ -3377,6 +3437,7 @@ function skyNow() {
   return S.skyOff - skyTurn.d * (1 - ease(Math.max(0, k)));
 }
 // the sky turns with the 3D camera: rel is how far it has turned from where it starts
+var P0C = () => camRot(P0, 0);
 const mainCam = () => ({ C: M3.mul(CV.rel, camRot(P0, 0)), lon: 2 * Math.PI * (skyNow() - 0.25), M: skyMat(), f: CV.f, x: CV.cx, y: CV.cy });
 
 // ---------- the move between the game and the viewer (k: 0 = game, 1 = viewer) ----------
@@ -3677,6 +3738,7 @@ if (location.search.includes('debug')) window.__si = {
   obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, holeHere, holeLevel, setHoleLv: n => { holeLv = n; }, lookAlong, camRot, holeStarDir, canView, noseAt: () => noseAt(), skyW, nearStars, velW, endTurn: () => { skyTurn = null; }, glowLog: () => glowLog,
   // the incremental economy
   mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
+  hold: v => { held = v; }, step: s => { const n = Math.max(1, Math.round(s * 40)); for (let i = 0; i < n; i++) update(s / n); render(); }, FX: () => fx,
   G3: () => G, res: o => { Object.assign(S.res, o); updateHUD(true); }, ui: n => { S.ui = n; applyUI(); if (hang.open) renderHangar(true); }, hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),
   rareCard: i => showRare(SPECIMENS[i], 'H', 1400, { metal: 320, ice: 110, rare: 0.4 }), askRestart: () => askRestart(),
   comet: () => { spawnComet(); return comet; }, catchComet, cometObj: () => comet, setMetal: v => { S.res.metal = v; updateHUD(true); }, offline, openHangar, setTab: k => setTab(k), applyShip, beamList: () => beamList(1), lv: o => { Object.assign(S.lv, o); applyShip(true); updateHUD(true); } };
@@ -3994,6 +4056,7 @@ $('iGo').onclick = () => {
   go(false);
 };
 function go(launch) {
+  fx.come = t;
   S.started = true;
   $('intro').classList.add('out'); $('ui').classList.remove('off');
   setTimeout(() => ($('intro').hidden = true), 900);
