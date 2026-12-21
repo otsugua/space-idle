@@ -1800,24 +1800,57 @@ function reproj(x, y) {
   if (v[2] > -0.05) return null;
   return [CV.cx + CV.f * v[0] / -v[2], CV.cy - CV.f * v[1] / -v[2]];
 }
-// A world is drawn as a disc seen straight on. Far away, it must keep showing the same face however the camera turns
-// (outside or in the cockpit): only its place on the screen and its roll change. So each one gets a frame of its own
-// whose depth axis is the line of sight to it, and its view turn (V) and light (Ls) are given in that frame.
+// A world is far away: as the camera turns it must stay put among the stars, showing the same face, and near the edges
+// of the screen it must grow and stretch just as the sky round it does (a wide lens does that to everything).
+// So each one is painted on the sky as a round disc in a reference picture, and the renderer carries every pixel's line
+// of sight back into that picture (BODY_FS, uDec). Its view turn (V) and light (Ls) are those of that picture.
+// The reference is the usual view (outside: the first camera angle; in the cockpit: straight ahead from the seat), turned
+// toward the world as the world comes toward the middle of the screen: so it is round in the usual view, round in the
+// middle, and on its way to the edges it stays fixed on the sky, stretching with the stars.
 // rows of the matrix whose columns are: across the line of sight (screen right), up, and back along it toward the viewer
 function sightCols(u) {
   const z = vsc(u, -1), x = vnorm(vsub([1, 0, 0], vsc(z, z[0]))), y = vcross(z, x);
   return [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
 }
+const M3I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+// the turn taking the view axis (0, 0, -1) toward the direction u by the angle a
+function turnToward(u, a) {
+  const k0 = [u[1], -u[0], 0], sl = Math.hypot(k0[0], k0[1]);
+  if (sl < 1e-6 || Math.abs(a) < 1e-6) return M3I;
+  const k = [k0[0] / sl, k0[1] / sl, 0], c = Math.cos(a), sn = Math.sin(a), C = 1 - c;
+  return [[c + C * k[0] * k[0], C * k[0] * k[1] - sn * k[2], C * k[0] * k[2] + sn * k[1]],
+    [C * k[1] * k[0] + sn * k[2], c + C * k[1] * k[1], C * k[1] * k[2] - sn * k[0]],
+    [C * k[2] * k[0] - sn * k[1], C * k[2] * k[1] + sn * k[0], c + C * k[2] * k[2]]];
+}
+// a disc of radius r whose middle is o from the principal point of a picture with focal length f: its mean angular radius
+const angR = (r, o, f) => ((Math.atan((o + r) / f) - Math.atan((o - r) / f)) / 2 + Math.atan(r / Math.hypot(f, o))) / 2;
 function shownPoses() {
-  const out = [], relT = M3.tr(CV.rel), c = comp().ship, f0 = focal();
-  const k = CV.f / f0;
+  const out = [], c = comp().ship, f0 = focal(), k = CV.f / f0, cam = [CV.cx, CV.cy, CV.f], rT = M3.tr(CV.rel);
+  const E = ck.p > 0 && ckReady() ? ck.p * ck.p * (3 - 2 * ck.p) : 0;
+  const relK = E ? M3.mul(camBasis(-Math.PI / 2, 0), M3.tr(Q0)) : null;
+  const relB = !E ? M3I : E < 1 ? blendRot(M3I, relK, E) : relK, fB = lerp(f0, ckFocal(), E), cB = [lerp(c[0], W / 2, E), lerp(c[1], H / 2, E)];
   for (const p of poses()) {
-    const s = reproj(p.x, p.y); if (!s) continue;
-    // the line of sight in the usual view, and now (the camera only turned, so it is the same line in the world);
-    // the face seen along it stays put, and the disc rolls with the screen
-    const u0 = vnorm([p.x - c[0], -(p.y - c[1]), -f0]), u = M3.mv(CV.rel, u0);
-    const V = M3.mul(relT, sightCols(u));
-    out.push({ ...p, x: s[0], y: s[1], R: p.R * k, V, Ls: M3.mv(M3.tr(V), L) });
+    // its line of sight in the first view, now, and in the usual picture (the camera only turns: the same line in the world)
+    const u0 = vnorm([p.x - c[0], -(p.y - c[1]), -f0]), u = M3.mv(CV.rel, u0), ub = M3.mv(relB, u0);
+    let s = reproj(p.x, p.y);
+    if (!s) {
+      // its middle is beside or behind the camera, but its edge may still show: only the renderer can tell
+      if (u[2] > 0.6) continue;
+      const h = Math.hypot(u[0], u[1]) || 1; s = [CV.cx + 1e4 * u[0] / h, CV.cy - 1e4 * u[1] / h];
+    }
+    const q = { ...p, x: s[0], y: s[1], R: p.R * k };
+    if (ub[2] > -0.05) { const V = M3.mul(M3.tr(CV.rel), sightCols(u)); out.push({ ...q, V, Ls: M3.mv(M3.tr(V), L) }); continue; }
+    const as = Math.acos(clamp(-ub[2], -1, 1)), an = Math.acos(clamp(-u[2], -1, 1));
+    const beta = as > 0.01 ? sstep(0, 1, 1 - an / as) : 1;
+    const Rb = p.R * fB / f0, rho = angR(Rb, fB * Math.tan(as), fB);
+    const relR = M3.mul(M3.tr(turnToward(ub, beta * as)), relB), ur = M3.mv(relR, u0);
+    // the same size in the sky, whichever picture it is round in
+    const oR = fB * Math.tan((1 - beta) * as);
+    let lo = Rb * 0.3, hi = Rb * 1.6 + 4;
+    for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (angR(m, oR, fB) < rho) lo = m; else hi = m; }
+    const at = [cB[0] + fB * ur[0] / -ur[2], cB[1] - fB * ur[1] / -ur[2], beta > 0 ? lo : Rb];
+    const V = M3.mul(M3.tr(relR), sightCols(ur));
+    out.push({ ...q, V, Ls: M3.mv(M3.tr(V), L), dec: { U: M3.mul(relR, rT), cam, ref: [cB[0], cB[1], fB], at } });
   }
   return out;
 }
@@ -2220,7 +2253,7 @@ function render() {
       if (mapOpen) break;
       if (moving && p.id === view.id) continue;
       const v = VIEW[p.id] || { a0: 0 };
-      R.drawBody(p.id, p.x, p.y, p.R, { spin: v.a0 - t * 0.004 * (BODIES[p.id].spin || 1), L: p.Ls || Lr, tiltX: p.tx, roll: p.roll != null ? p.roll : 0.45 * (BODIES[p.id].tilt || 0) * Math.PI / 180, expo: 1.0, fade: 1 - e, V: p.V, lc });
+      R.drawBody(p.id, p.x, p.y, p.R, { spin: v.a0 - t * 0.004 * (BODIES[p.id].spin || 1), L: p.Ls || Lr, tiltX: p.tx, roll: p.roll != null ? p.roll : 0.45 * (BODIES[p.id].tilt || 0) * Math.PI / 180, expo: 1.0, fade: 1 - e, V: p.V, dec: p.dec, lc });
     }
     // the chosen world flies to the middle of the screen and grows, turning to face the viewer's light
     if (hero) {
@@ -2231,7 +2264,7 @@ function render() {
       const roll0 = hero.roll != null ? hero.roll : 0.45 * (b.tilt || 0) * Math.PI / 180, roll1 = 0.45 * (b.tilt || 0) * Math.PI / 180;
       R.drawBody(hero.id, hx, hy, hR, {
         spin: lerp(v.a0 - t * 0.004 * (b.spin || 1), view.spin, e), L: norm((hero.Ls || Lr).map((x, i) => lerp(x, Lv[i], e))),
-        tiltX: lerp(hero.tx, view.tx, e), roll: lerp(roll0, roll1, e), expo: 1.0, V: hero.V ? blendRot(hero.V, V, e) : V, lc
+        tiltX: lerp(hero.tx, view.tx, e), roll: lerp(roll0, roll1, e), expo: 1.0, V: hero.V ? blendRot(hero.V, V, e) : V, dec: hero.dec, flat: e, lc
       });
       drawCompanions(1, hx, hy, hR, V, Lv, cam.f, cf);
     }

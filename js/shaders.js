@@ -1140,6 +1140,10 @@ void main(){
 
 export const BODY_FS = `
 uniform vec2 uC; uniform float uR;
+// a world painted on the sky: each pixel's line of sight is carried into the picture the world was composed in
+// (uDU: this camera -> that one; uDC/uDR: principal point and focal of each; uDP: the world there, centre and radius),
+// so it turns, grows and stretches toward the edges exactly as the stars round it do. uFlat blends to a plain disc
+uniform float uDec; uniform mat3 uDU; uniform vec3 uDC; uniform vec3 uDR; uniform vec3 uDP; uniform float uFlat;
 uniform mat3 uM; uniform mat3 uMc;
 uniform vec3 uLb; uniform vec3 uVb; uniform vec3 uL; uniform vec3 uAxis;
 uniform sampler2D uTex; uniform sampler2D uAux; uniform vec2 uTexel;
@@ -1308,6 +1312,11 @@ vec3 mcr(vec3 p,float freq,float dens){
 }
 void main(){
   vec2 p=(gl_FragCoord.xy-uC)/uR;
+  if(uDec>0.5){
+    vec3 rr=uDU*vec3((gl_FragCoord.xy-uDC.xy)/uDC.z,-1.);
+    vec2 pd=rr.z<-1e-4?(uDR.xy+uDR.z*rr.xy/(-rr.z)-uDP.xy)/uDP.z:vec2(1e3);
+    p=mix(pd,p,uFlat);
+  }
   float r2=dot(p,p);
   if(uOpt.x>2.5){
     // a star: it shines by itself. Shown as solar telescopes picture it, in the light of hot helium or hydrogen:

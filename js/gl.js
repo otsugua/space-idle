@@ -462,10 +462,42 @@ export function createGL(canvas) {
     if (plan) gl.bindFramebuffer(gl.FRAMEBUFFER, plan.fbo);
     const pr = progs.body; useQuad(pr);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const cx = x * dpr, cy = H - y * dpr, r = Math.max(0.5, R * dpr);
-    const ext = r * (L.ring ? L.ring[1] + 0.05 : 1 + (L.atmTh || 0) + 0.02) * (o.ext || 1);
+    const cx = x * dpr, cy = H - y * dpr;
+    let r = Math.max(0.5, R * dpr);
+    const extK = (L.ring ? L.ring[1] + 0.05 : 1 + (L.atmTh || 0) + 0.02) * (o.ext || 1);
+    let rect = [cx - r * extK, cy - r * extK, cx + r * extK, cy + r * extK];
+    const d = o.dec;
+    if (d) {
+      // painted on the sky (see BODY_FS): the box round its outline as this camera sees it, and its size here for the fine detail
+      const Ut = tr(d.U);
+      const toScr = (qx, qy) => {
+        const v = mv(Ut, [qx - d.ref[0], -(qy - d.ref[1]), -d.ref[2]]);
+        if (v[2] > -1e-3 * Math.hypot(v[0], v[1], v[2])) return null;
+        return [(d.cam[0] + d.cam[2] * v[0] / -v[2]) * dpr, H - (d.cam[1] - d.cam[2] * v[1] / -v[2]) * dpr];
+      };
+      const er = d.at[2] * extK;
+      let b = [Infinity, Infinity, -Infinity, -Infinity], full = false;
+      for (let k = 0; k < 48 && !full; k++) {
+        const a = k / 48 * 2 * Math.PI, q = toScr(d.at[0] + er * Math.cos(a), d.at[1] + er * Math.sin(a));
+        if (!q) full = true; else b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])];
+      }
+      if (full) b = [0, 0, W, H];
+      if (o.flat > 0) b = [Math.min(b[0], rect[0]), Math.min(b[1], rect[1]), Math.max(b[2], rect[2]), Math.max(b[3], rect[3])];
+      rect = [Math.max(0, b[0] - 2), Math.max(0, b[1] - 2), Math.min(W, b[2] + 2), Math.min(H, b[3] + 2)];
+      if (rect[2] <= rect[0] || rect[3] <= rect[1]) return true;
+      if (!(o.flat > 0)) {
+        const c0 = toScr(d.at[0], d.at[1]), h = d.at[2] * 0.25, qx = toScr(d.at[0] + h, d.at[1]), qy = toScr(d.at[0], d.at[1] + h);
+        if (c0 && qx && qy) r = Math.max(0.5, (Math.hypot(qx[0] - c0[0], qx[1] - c0[1]) + Math.hypot(qy[0] - c0[0], qy[1] - c0[1])) * 2);
+        else r = Math.max(0.5, d.at[2] * dpr * d.cam[2] / d.ref[2]);
+      }
+      gl.uniformMatrix3fv(pr.u.uDU, false, colMajor(d.U));
+      gl.uniform3f(pr.u.uDC, d.cam[0] * dpr, H - d.cam[1] * dpr, d.cam[2] * dpr);
+      gl.uniform3f(pr.u.uDR, d.ref[0] * dpr, H - d.ref[1] * dpr, d.ref[2] * dpr);
+      gl.uniform3f(pr.u.uDP, d.at[0] * dpr, H - d.at[1] * dpr, Math.max(0.5, d.at[2] * dpr));
+    }
+    gl.uniform1f(pr.u.uDec, d ? 1 : 0); gl.uniform1f(pr.u.uFlat, d ? o.flat || 0 : 0);
     gl.uniform2f(pr.u.uRes, W, H);
-    gl.uniform4f(pr.u.uRect, cx - ext, cy - ext, cx + ext, cy + ext);
+    gl.uniform4f(pr.u.uRect, rect[0], rect[1], rect[2], rect[3]);
     gl.uniform2f(pr.u.uC, cx, cy); gl.uniform1f(pr.u.uR, r);
     const roll = -(o.roll != null ? o.roll : 0.45 * (o.tilt || 0) * Math.PI / 180);
     // o.B, when given, places the world's axis directly (rows: the world's x, y and z axes in view space)
