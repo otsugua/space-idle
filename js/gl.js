@@ -86,8 +86,7 @@ export function createGL(canvas) {
   const hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
   const PREC = hp && hp.precision > 0 ? 'precision highp float;\n' : 'precision mediump float;\n';
   const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  const small = Math.min(screen.width, screen.height) < 500;
-  const TEXW = maxTex >= 2048 && !small ? 2048 : 1024;
+  const TEXW = maxTex >= 2048 ? 2048 : 1024;
 
   let quad, progs = {}, genProgs = {}, sky = null, stars = null, mask = null, maskReady = false;
   let scene = null, plan = null; // sky layer and planet layer
@@ -318,7 +317,7 @@ export function createGL(canvas) {
     e.done = true;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
-  const KEEP = small ? 9 : 14; // maps kept in memory, counted in 2048-wide ones (a 4096 one is four): a planet and its four moons fit
+  const KEEP = 14; // maps kept in memory, counted in 2048-wide ones (a 4096 one is four): a planet and its four moons fit
   let pins = new Set(); // worlds the game is showing: never thrown away, whatever else is asked for
   const drop = e => { for (const t of [e.tex, e.aux]) if (t) gl.deleteTexture(t); for (const f of [e.fbo, e.fboAux]) if (f) gl.deleteFramebuffer(f); bodies.delete(e.key); };
   function evict() {
@@ -582,7 +581,7 @@ export function createGL(canvas) {
     gl.uniformMatrix3fv(pr.u.uMc, false, colMajor(Mc));
     gl.uniform3fv(pr.u.uLb, mv(M, Lv)); gl.uniform3fv(pr.u.uVb, mv(M, [0, 0, 1])); gl.uniform3fv(pr.u.uL, Lv);
     gl.uniform3fv(pr.u.uAxis, mv(tr(M), [0, 1, 0]));
-    if (e.photo && !e.mini && hdOn && maxTex >= 4096 && !small && !noHD.has(id) && r * 6.283 > e.w * 1.1) { const h = want(id, false, false, true); if (h && h.done) e = h; }
+    if (e.photo && !e.mini && hdOn && maxTex >= 4096 && !noHD.has(id) && r * 6.283 > e.w * 1.1) { const h = want(id, false, false, true); if (h && h.done) e = h; }
     gl.uniform1f(pr.u.uLod, Math.max(0, Math.log2(e.w / (6.283 * r)) - 0.35));
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, e.tex); gl.uniform1i(pr.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.aux || e.tex); gl.uniform1i(pr.u.uAux, 1);

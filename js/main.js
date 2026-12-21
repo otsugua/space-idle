@@ -1,3 +1,4 @@
+import { BIG } from './gate.js'; // first: it holds everything else back on a screen that is too small
 import { BODIES, ORDER, REGIONS, ROCKS, TYPE_ORDER, WORLD, WORLD_GROUPS, WORLD_GROUPS2, UPG, SYSTEMS, MESSAGES, STREAMS, STREAM_OF, VOL2, MODULES, MOD_GROW, MILES } from './data.js';
 import { drive, profile, lyBetween, stateAt, distAt, starXYZ, fYear, fYears, fLy, AGE_MAX, kelvin } from './stars.js';
 import { brightStars, N_BRIGHT, EXTRA, skyOfGal, skyOfEq, G2S, E2S } from './catalog.js';
@@ -250,6 +251,7 @@ const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: s
 const viewSize = () => [innerWidth, innerHeight];
 function refit() { const [w, h] = viewSize(); if (w !== W || h !== H || Math.min(devicePixelRatio || 1, 2) !== DPR) resize(); }
 function resize() {
+  if (!BIG.matches) return;   // only the notice is on the screen: measure again when the window grows
   [W, H] = viewSize();
   $('gl').style.width = W + 'px'; $('gl').style.height = H + 'px';   // the picture keeps its true shape: round worlds stay round
   DPR = Math.min(devicePixelRatio || 1, 2);
@@ -457,8 +459,8 @@ function homeAngle() {
   if (typeof cam3 !== 'undefined' && Math.abs(cam3.az - was) < 1e-6 && Math.abs(cam3.taz - was) < 1e-6) cam3.az = cam3.taz = AZ0;
 }
 // the ship's course (+x in the world), on the screen of the first angle: the planets sit straight ahead on it
-// the chart is centred in the space the panel leaves free: to its left on a wide screen, above it on a phone
-// the chosen world sits a little left of centre on a wide screen (the card is to its right), above the card on a phone
+// the chart is centred in the space the panel leaves free: to its left on a wide screen, above it on an upright one
+// the chosen world sits a little left of centre on a wide screen (the card is to its right), above the card on an upright one
 function mapFit() {
   const wide = W > 760 && W > H, gt = parseFloat(getComputedStyle(document.body).getPropertyValue('--gt')) || 12;
   let X = W / 2, Y = H / 2;
@@ -2454,6 +2456,7 @@ const QSTEPS = [2, 1.5, 1.25, 1];
 let playShown = -1;
 let held = false; // tests only: the clock moves by hand
 function frame(now) {
+  if (!BIG.matches) { last = now; requestAnimationFrame(frame); return; }
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
   // time played: only while the game is open and a mission has begun
   if (S.started && !document.hidden && raw > 0) { const d = Math.min(1, raw); S.played = (S.played || 0) + d; S.playedAll = (S.playedAll || 0) + d; }
@@ -2883,7 +2886,7 @@ function closeHangar(now) {
   document.body.classList.remove('hangar');
   $('hangar').hidden = true;
 }
-// the ship fills the space the panel leaves free: left of the column on wide screens, above the sheet on phones.
+// the ship fills the space the panel leaves free: left of the column on wide screens, above the sheet on upright ones.
 // The panel is the same size on every tab, so the ship never moves when the tab changes
 function layoutHangar() {
   if (!ship) return;
@@ -3683,7 +3686,7 @@ $('cView').onclick = () => { $('card').hidden = true; openViewer(S.loc); };
 let shotBusy = false;
 function wallpaper() {
   if (shotBusy || !R) return; shotBusy = true;
-  const d = Math.min(devicePixelRatio || 1, 3), w = Math.round(W * d), h = Math.round(H * d), g3q = Math.min(Q, 1.5), big = Q < d || g3q < d;   // a phone's full sharpness, up to 3×
+  const d = Math.min(devicePixelRatio || 1, 3), w = Math.round(W * d), h = Math.round(H * d), g3q = Math.min(Q, 1.5), big = Q < d || g3q < d;   // the screen's full sharpness, up to 3×
   let url = '';
   try {
     if (big) { R.resize(w, h, d); if (G) G.resize(W, H, d); }
@@ -3714,7 +3717,7 @@ function wallpaper() {
     toast('Picture saved · ' + w + ' × ' + h);
   };
   if (location.search.includes('debug')) window.__shot = { name, w, h, size: file.size, url };   // for the tests
-  // phones and tablets: the share sheet (Save Image puts it in Photos); elsewhere, a download
+  // tablets: the share sheet (Save Image puts it in Photos); elsewhere, a download
   const touch = matchMedia('(pointer: coarse)').matches;
   if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
     navigator.share({ files: [file], title: 'Space Idle' }).catch(e => { if (e && e.name !== 'AbortError') download(); });
@@ -4003,7 +4006,10 @@ addEventListener('resize', resize);
 addEventListener('orientationchange', () => setTimeout(refit, 350));
 window.visualViewport?.addEventListener('resize', refit);
 for (const ms of [300, 1200, 3000]) setTimeout(refit, ms);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { save(true); setPaused(true); } else { last = performance.now(); offline(); setPaused(false); } });
+// out of sight, or in a window too small for the game: save and rest; the time away counts as usual
+const nap = () => { if (document.hidden || !BIG.matches) { save(true); setPaused(true); } else { last = performance.now(); offline(); setPaused(false); } };
+document.addEventListener('visibilitychange', nap);
+BIG.addEventListener('change', nap);
 addEventListener('pagehide', save);
 // any touch counts as playing (comets only come while you are)
 addEventListener('pointerdown', () => { lastAct = t; }, true);

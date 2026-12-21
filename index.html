@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
 <title>Space Idle</title>
-<meta name="claude:search" content="Space Idle is an idle space exploration game for the browser, tablet and phone, drawn like a 1970s printed illustration with halftone dots: you fly a one-person ship from Earth to the edge of the Solar System, catch asteroids and comets with a capture beam for metal and ice, and upgrade engines, tank, shields and capture through twenty levels each. Lock the beam on moving rocks, pull heavy ones in without losing hold, and collect 100 rare specimens based on real meteorites and asteroids. A catalogue lists the real asteroid types, the rare finds and nineteen worlds, which you can turn and zoom in 3D. Trips, distances, radiation and light-speed letters from home are based on real physics.">
+<meta name="claude:search" content="Space Idle is an idle space exploration game for tablets (iPad mini or larger) and computers, with cinematic 3D planets drawn from real mission maps. You fly a one-person ship from Earth to the edge of the Solar System and on to nearby stars and black holes, catch asteroids with a capture beam for metal and ice, and upgrade engines, tank, shields and capture. A catalogue collects real asteroid types, 100 rare specimens and the worlds you visit. Trips, distances and facts are based on real physics.">
 <meta name="theme-color" content="#15110e">
 <meta name="description" content="Space Idle: a one-person ship, from Earth orbit to the edge of the Solar System and on to the stars. An idle game where every fact is real.">
 <link rel="manifest" href="manifest.webmanifest">
@@ -135,7 +135,7 @@ body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opac
 .ft.soft b{background:none;font-weight:400;color:var(--soft)}
 @keyframes rise{0%{opacity:0;transform:translateY(6px)}8%{opacity:1}75%{opacity:1}100%{opacity:0;transform:translateY(-26px)}}
 
-/* ---------- panels: on the right on wide screens, a sheet from the bottom on phones ---------- */
+/* ---------- panels: on the right on wide screens, a sheet from the bottom on upright ones ---------- */
 .panel,.card{position:fixed;right:var(--gr);top:var(--gt);bottom:var(--gb);width:var(--pw);background:var(--ink);border:1.5px solid var(--cream);padding:20px 22px;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;z-index:3;animation:inR .3s ease-out}
 @keyframes inR{from{transform:translateX(24px);opacity:0}}
 #ui .panel{top:calc(var(--gt) + 58px)}
@@ -609,9 +609,7 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
 #vHint{position:absolute;left:50%;bottom:calc(var(--gb) + 60px);transform:translateX(-50%);font:400 12px var(--fm);color:var(--soft);white-space:nowrap;text-shadow:0 0 6px var(--ink)}
 .cbtn{margin-top:10px;width:100%}
 
-/* phones and narrow windows: panels slide up from the bottom */
-
-
+/* a tablet held upright, and narrow windows: panels slide up from the bottom */
 @media (max-width:760px),(max-aspect-ratio:1/1){
 
   :root{--pw:auto}
@@ -670,27 +668,11 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
   #rareCv{width:88px;height:88px}
   #rare{bottom:0;top:auto;max-height:88%}
 }
-@media (max-width:560px){#bCk span{display:none}#bCk{padding:0;width:44px}}
-@media (max-width:560px){
-  #tr{gap:8px}
-  /* three buttons in the corner: the title keeps the left, the metal counter goes just below them */
-  #place{max-width:calc(100vw - var(--gx) - var(--gr) - 172px);font-size:12px;letter-spacing:.22em}
-  #ctr{top:calc(var(--gt) + 58px)}
-  body.hangar #ctr{top:calc(var(--gt) + 2px)}
-  #cMetal{font-size:24px}
-  #res{gap:14px}
-  #res .m{width:40px}
-  #toast{top:calc(var(--gt) + 136px)}
-  #viewer .vt{right:calc(var(--gr) + 170px)}
-  #goals{top:calc(var(--gt) + 112px)}
-  #viewer .vt .k{overflow-wrap:anywhere}
-  #np{max-width:calc(100vw - var(--gx) - var(--gr) - 172px)}
-}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.ft{opacity:1}}
 
 /* the 3D chart */
 #mapLab{position:fixed;inset:0;pointer-events:none;z-index:2;overflow:hidden;display:none;clip-path:inset(calc(var(--gt) + 46px) 0 0 0)}
-/* the map card: a sidebar on the right on wide screens (a sheet from the bottom on phones); the chart fills the rest */
+/* the map card: a sidebar on the right on wide screens (a sheet from the bottom on upright ones); the chart fills the rest */
 @media (min-width:761px) and (min-aspect-ratio:1/1){
   body.map3d #mapList{display:flex;flex-direction:column;flex:1 0 auto}
   body.map3d #mapList>details.about{margin-top:auto}
@@ -914,10 +896,6 @@ html[data-dark] .uiopt{border-width:1px}
 html[data-dark] .uiopt[aria-checked=true]{box-shadow:0 0 12px rgba(var(--cream-rgb),.45);text-shadow:none}
 /* a card (arrival, a new specimen, a new mission) covers the meteoroid warning, on every screen and in every style */
 body:has(.card:not([hidden])) #storm{visibility:hidden}
-@media (max-width:560px){#uiGrid{right:0;bottom:45%}
-  /* phone: the map's tabs sit where the metal counter is, and a meteoroid warning where the trip goals open */
-  body:has(#sheetMap:not([hidden])) #ctr{visibility:hidden}
-  body:has(#storm:not([hidden]):not(.under)) #goals{visibility:hidden}}
 
 /* ===================== calm =====================
    Light is kept for what matters now: the main button of a panel, the map when there is somewhere to go, a number that
@@ -992,12 +970,30 @@ html[data-dark] #card{background:rgba(var(--ink-rgb),.86);box-shadow:0 10px 40px
 #viewer .vt::before{content:"";position:absolute;left:-90px;top:-70px;right:-110px;bottom:-60px;z-index:-1;background:radial-gradient(closest-side,rgba(var(--ink-rgb),.62),rgba(var(--ink-rgb),.34) 55%,transparent)}
 @media (max-width:760px),(max-aspect-ratio:1/1){
   #card{left:0;right:0;width:auto;max-height:70%;padding:16px var(--gr) calc(var(--gb) + 14px) var(--gx)}
-  #card .data{display:none}
   #card ol.lead li{font-size:15px}
 }
+/* ===================== screens the game does not fit =====================
+   Under 700 x 520 the page is only this notice, and js/gate.js holds the game back (same two numbers there). */
+#small{display:none}
+@media (max-width:699.98px),(max-height:519.98px){
+  body>:not(#small){display:none!important}
+  #small{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow:auto;
+    padding:calc(env(safe-area-inset-top) + 20px) calc(env(safe-area-inset-right) + 28px) calc(env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 28px);
+    background:
+      radial-gradient(circle at 14% 18%,rgba(255,255,255,.8) 0 1px,transparent 1.6px),radial-gradient(circle at 82% 12%,rgba(255,255,255,.55) 0 1px,transparent 1.6px),
+      radial-gradient(circle at 68% 27%,rgba(255,255,255,.35) 0 1px,transparent 1.6px),radial-gradient(circle at 28% 34%,rgba(255,255,255,.3) 0 1px,transparent 1.6px),
+      radial-gradient(circle at 91% 63%,rgba(255,255,255,.6) 0 1px,transparent 1.6px),radial-gradient(circle at 9% 71%,rgba(255,255,255,.45) 0 1px,transparent 1.6px),
+      radial-gradient(circle at 24% 90%,rgba(255,255,255,.5) 0 1px,transparent 1.6px),radial-gradient(circle at 74% 86%,rgba(255,255,255,.35) 0 1px,transparent 1.6px),var(--ink)}
+  #small i{flex:none;width:92px;height:92px;border-radius:21px;background:url(icons/icon.svg) center/cover}
+  #small h1{margin:24px 0 0;font:700 clamp(21px,6vw,28px)/1.25 var(--fh);color:var(--cream);max-width:18em;text-wrap:balance}
+  html[data-dark] #small h1{font-weight:400}
+  #small p{margin:12px 0 0;font:400 16px/1.5 var(--fm);color:var(--soft);max-width:26em;text-wrap:balance}
+}
+@media (max-height:360px){#small i{width:64px;height:64px;border-radius:15px}#small h1{margin-top:14px}#small p{margin-top:8px}}
 </style>
 </head>
 <body>
+<div id="small" role="status"><i aria-hidden="true"></i><h1>Space Idle does not work on small screens</h1><p>It is made for an iPad mini or larger, or a computer.</p><p>Already on one? Make this window bigger.</p></div>
 <canvas id="gl" aria-label="Space. Tap an asteroid to catch it with the beam, or drag to look around your ship. The menu opens your ship."></canvas>
 <canvas id="g3" aria-hidden="true"></canvas>
 <canvas id="fg"></canvas>
