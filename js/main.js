@@ -1800,10 +1800,25 @@ function reproj(x, y) {
   if (v[2] > -0.05) return null;
   return [CV.cx + CV.f * v[0] / -v[2], CV.cy - CV.f * v[1] / -v[2]];
 }
+// A world is drawn as a disc seen straight on. Far away, it must keep showing the same face however the camera turns
+// (outside or in the cockpit): only its place on the screen and its roll change. So each one gets a frame of its own
+// whose depth axis is the line of sight to it, and its view turn (V) and light (Ls) are given in that frame.
+// rows of the matrix whose columns are: across the line of sight (screen right), up, and back along it toward the viewer
+function sightCols(u) {
+  const z = vsc(u, -1), x = vnorm(vsub([1, 0, 0], vsc(z, z[0]))), y = vcross(z, x);
+  return [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
+}
 function shownPoses() {
-  const out = [], V = M3.tr(CV.rel);
-  const k = CV.f / focal();
-  for (const p of poses()) { const s = reproj(p.x, p.y); if (s) out.push({ ...p, x: s[0], y: s[1], R: p.R * k, V }); }
+  const out = [], relT = M3.tr(CV.rel), c = comp().ship, f0 = focal();
+  const k = CV.f / f0;
+  for (const p of poses()) {
+    const s = reproj(p.x, p.y); if (!s) continue;
+    // the line of sight in the usual view, and now (the camera only turned, so it is the same line in the world);
+    // the face seen along it stays put, and the disc rolls with the screen
+    const u0 = vnorm([p.x - c[0], -(p.y - c[1]), -f0]), u = M3.mv(CV.rel, u0);
+    const V = M3.mul(relT, sightCols(u));
+    out.push({ ...p, x: s[0], y: s[1], R: p.R * k, V, Ls: M3.mv(M3.tr(V), L) });
+  }
   return out;
 }
 let SPOT = '700 10px "Space Mono", monospace';
@@ -1865,13 +1880,13 @@ function holeStar(cam, dir, rad, col) {
 // the hole to draw on the game screen and how near it is (1 = parked beside it)
 // what the ship's hull and radio receiver let you hear (audio.js, setScene): the drive and the light tunnel on a star
 // trip, and the radio of a place in orbit or in the 3D view. Moons inside a giant's magnetic field hear the giant
-const SOUND_OF = { sol: 'sun', heliopausa: 'helio', terra: 'earth', jupiter: 'jupiter', io: 'jupiter', europa: 'jupiter', ganimedes: 'jupiter', calisto: 'jupiter', saturno: 'saturn', tita: 'saturn', encelado: 'saturn' };
+const SOUND_OF = { sol: 'sun', heliopausa: 'helio' };
 const holeSound = id => (holeOf(id).disc ? 'hole:disc' : 'hole');
 function placeSound() {
   if (S.trip) {
     if (!S.trip.star) return [null];
     const hh = holeHere();
-    return hh && hh.k > 0.5 ? [holeSound(hh.id)] : ['tunnel', clamp(Math.sqrt(betaNow() / 0.5), 0, 1)];
+    return hh && hh.k > 0.5 ? [holeSound(hh.id)] : [null];
   }
   const id = view.id || S.loc;
   return holeOf(id) ? [holeSound(id)] : [SOUND_OF[id] || null];
@@ -2189,7 +2204,9 @@ function render() {
     // at the Sun, the star is the world ahead of the ship: its glare sits behind the disc
     const solP = mapOpen ? null : shown.find(p => p.id === 'sol');
     if (solP) R.drawSun(solP.x, solP.y, 1, solP.R * 0.45, 0.24, [1, 0.42, 0.1]);
-    if (!mapOpen && !solP && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], disk, (26 + 70 / Math.sqrt(au)) * uiScale(), clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e), (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
+    // the Sun grows and shrinks with the camera's zoom, like the worlds beside it (shownPoses)
+    const kz = CV.f / focal();
+    if (!mapOpen && !solP && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], disk * kz, (26 + 70 / Math.sqrt(au)) * uiScale() * kz, clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e), (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
     const vl = moving ? lightOf(view.id) : null;
     if (moving && Lv[2] < -0.02 && !vl.none) {
       const sa = vl.au, k = cam.f / -Lv[2];
@@ -2203,7 +2220,7 @@ function render() {
       if (mapOpen) break;
       if (moving && p.id === view.id) continue;
       const v = VIEW[p.id] || { a0: 0 };
-      R.drawBody(p.id, p.x, p.y, p.R, { spin: v.a0 - t * 0.004 * (BODIES[p.id].spin || 1), L: Lr, tiltX: p.tx, roll: p.roll != null ? p.roll : 0.45 * (BODIES[p.id].tilt || 0) * Math.PI / 180, expo: 1.0, fade: 1 - e, V: p.V, lc });
+      R.drawBody(p.id, p.x, p.y, p.R, { spin: v.a0 - t * 0.004 * (BODIES[p.id].spin || 1), L: p.Ls || Lr, tiltX: p.tx, roll: p.roll != null ? p.roll : 0.45 * (BODIES[p.id].tilt || 0) * Math.PI / 180, expo: 1.0, fade: 1 - e, V: p.V, lc });
     }
     // the chosen world flies to the middle of the screen and grows, turning to face the viewer's light
     if (hero) {
@@ -2213,7 +2230,7 @@ function render() {
       drawCompanions(0, hx, hy, hR, V, Lv, cam.f, cf);
       const roll0 = hero.roll != null ? hero.roll : 0.45 * (b.tilt || 0) * Math.PI / 180, roll1 = 0.45 * (b.tilt || 0) * Math.PI / 180;
       R.drawBody(hero.id, hx, hy, hR, {
-        spin: lerp(v.a0 - t * 0.004 * (b.spin || 1), view.spin, e), L: norm(Lr.map((x, i) => lerp(x, Lv[i], e))),
+        spin: lerp(v.a0 - t * 0.004 * (b.spin || 1), view.spin, e), L: norm((hero.Ls || Lr).map((x, i) => lerp(x, Lv[i], e))),
         tiltX: lerp(hero.tx, view.tx, e), roll: lerp(roll0, roll1, e), expo: 1.0, V: hero.V ? blendRot(hero.V, V, e) : V, lc
       });
       drawCompanions(1, hx, hy, hR, V, Lv, cam.f, cf);

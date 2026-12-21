@@ -535,7 +535,7 @@ export const sfx = {
   shoot: () => { blip(330, 0.3, 'sawtooth', 0.018, 2.4); blip(660, 0.26, 'sine', 0.035, 1.8); noise(0.12, 0.015, 5000); },
   grab: () => { blip(660, 0.5, 'sine', 0.07, 1); blip(990, 0.7, 'sine', 0.035, 1); noise(0.2, 0.05, 700); },
   upgrade: () => { [523, 659, 784].forEach((f, i) => setTimeout(() => blip(f, 0.9, 'sine', 0.05), i * 90)); },
-  depart: () => { noise(2.2, 0.12, 120); blip(110, 2, 'triangle', 0.06, 0.7); },
+  depart: () => { },   // the burn is felt (a buzz, where the device can), not heard
   arrive: () => { [392, 494, 587, 740].forEach((f, i) => setTimeout(() => blip(f, 2.4, 'sine', 0.04), i * 140)); },
   tap: () => blip(880, 0.08, 'sine', 0.03),
   open: () => { blip(220, 0.35, 'triangle', 0.05, 2.5); noise(0.25, 0.03, 1800); },
@@ -552,20 +552,15 @@ export const sfx = {
 };
 
 // ===================================================================== What a place sounds like
-// Space carries no sound. What you hear is the ship: its engine through the hull, and its radio receiver, which turns
-// the radio waves and plasma waves of a place into sound, as NASA does with its spacecraft's recordings
-// ("sonification"). One scene plays at a time, under the radio, and fades into the next. The effects switch turns
-// them off.
-//  tunnel  · a star trip: the drive's rumble through the hull and the rush of the light tunnel, both growing with speed
+// Space carries no sound. What you hear is the ship's radio receiver, which turns the radio waves and plasma waves of a
+// few places into sound, as NASA does with its spacecraft's recordings ("sonification"). One scene plays at a time,
+// under the radio, and fades into the next. The effects switch turns them off.
 //  sun     · the Sun rings like a bell: sound waves inside it, every 5 minutes or so, heard sped up (SOHO, helioseismology),
 //            with the crackle of its radio noise and the falling whistles of type III radio bursts from its flares
 //  hole    · Sagittarius A* and Gaia BH1: a deep B flat, after the sound waves Chandra found in the gas round the black
 //            hole of the Perseus cluster, 57 octaves below middle C, raised to be heard; at Sgr A* the hot gas of its
 //            disc swirls round and slides down into it
 //  helio   · the heliopause: the rising tones of the plasma Voyager 1 heard ringing beyond it (2012-2013, 2-3 kHz)
-//  earth   · "chorus", the chirps of the radiation belts, like birds at dawn (the Van Allen Probes)
-//  jupiter · Jupiter's radio storms, the sound of surf on a beach, with sharp pops (decametric L and S bursts)
-//  saturn  · Saturn's kilometric radio, whistles that swoop up and down (Cassini)
 const scene = { id: null, cur: null, k: -1 };
 function loopNoise(list) { const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true; s.start(ac.currentTime, rnd() * 1.9); list.push(s); return s; }
 function osc(list, type, f) { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.start(); list.push(o); return o; }
@@ -603,27 +598,6 @@ function crackler(list, out, hp, v, dens) {
 const every = (a, b) => { let next = 0; return (now, k = 1) => { if (!next) next = now + a * 0.5 + rnd() * a; if (now < next) return false; next = now + (a + rnd() * (b - a)) / Math.max(0.25, k); return true; }; };
 
 const SCENES = {
-  tunnel(out, list) {
-    const rum = loopNoise(list), rlp = filt('lowpass', 85, 0.9), rg = gainN(0); rum.connect(rlp); rlp.connect(rg); rg.connect(out);
-    const rush = loopNoise(list), rbp = filt('bandpass', 600, 0.55), sg = gainN(0); rush.connect(rbp); rbp.connect(sg); sg.connect(out);
-    wobble(list, rbp.frequency, 0.07, 160);
-    const h1 = osc(list, 'sawtooth', 41.2), h2 = osc(list, 'sawtooth', 41.55), hlp = filt('lowpass', 190, 0.8), hg = gainN(0);
-    h1.connect(hlp); h2.connect(hlp); hlp.connect(hg); hg.connect(out);
-    const wh = osc(list, 'sine', 1400), wg = gainN(0); wh.connect(wg); wg.connect(out);
-    const by = every(2.2, 4.5);
-    let k = 0;
-    return {
-      set(v) {
-        k = v; const t = ac.currentTime, T = 0.6;
-        rg.gain.setTargetAtTime(0.07 + 0.11 * k, t, T); sg.gain.setTargetAtTime(0.018 + 0.06 * k, t, T);
-        rbp.frequency.setTargetAtTime(380 + 2100 * k, t, T);
-        hg.gain.setTargetAtTime(0.028 + 0.02 * k, t, T); h1.frequency.setTargetAtTime(38 + 16 * k, t, T); h2.frequency.setTargetAtTime(38.35 + 16 * k, t, T);
-        wg.gain.setTargetAtTime(0.0045 * k, t, T); wh.frequency.setTargetAtTime(900 + 2600 * k, t, T);
-      },
-      // specks of the tunnel rushing by, more of them the faster you go
-      step(now) { if (by(now, 0.4 + k)) { const f = 1400 + 2200 * k * rnd(); puff(out, f, f * 0.45, 0.7 + rnd() * 0.6, 0.012 + 0.03 * k, 1.6, (rnd() - 0.5) * 1.6); } }
-    };
-  },
   sun(out, list) {
     // five of its ringing modes, beating slowly against each other
     for (const [f, v, w] of [[110, 0.02, 1 / 7], [123.4, 0.016, 1 / 11], [138.7, 0.013, 1 / 13], [164.6, 0.01, 1 / 17], [220.6, 0.006, 1 / 19]]) {
@@ -666,33 +640,9 @@ const SCENES = {
     const tone = every(7, 15);
     return { set() {}, step(now) { if (tone(now)) { const f = 1850 + rnd() * 300; glide(out, f, f * (1.45 + rnd() * 0.25), 4.5 + rnd() * 2, 0.012, 'sine', (rnd() - 0.5) * 0.8); } } };
   },
-  earth(out, list) {
-    const s = loopNoise(list), bp = filt('bandpass', 2400, 0.6), g = gainN(0.0035); s.connect(bp); bp.connect(g); g.connect(out);
-    const flock = every(6, 14);
-    return {
-      set() {},
-      step(now) {
-        if (!flock(now)) return;
-        const n = 2 + Math.floor(rnd() * 5), p = (rnd() - 0.5) * 1.2;
-        for (let i = 0; i < n; i++) setTimeout(() => { if (scene.id !== 'earth' || !ac) return; const f = 700 + rnd() * 700; glide(out, f, f * (2.2 + rnd()), 0.22 + rnd() * 0.3, 0.008, 'sine', p + (rnd() - 0.5) * 0.4); }, i * (120 + rnd() * 260));
-      }
-    };
-  },
-  jupiter(out, list) {
-    // surf: noise rising and falling like waves on a beach
-    const s = loopNoise(list), bp = filt('bandpass', 1300, 0.8), g = gainN(0.012); s.connect(bp); bp.connect(g); g.connect(out);
-    wobble(list, g.gain, 0.11, 0.009); wobble(list, bp.frequency, 0.08, 400);
-    const crk = crackler(list, out, 3200, 0.04, 0.08), wave = every(4, 9);
-    return { set() {}, step(now) { crk(now); if (wave(now)) puff(out, 900 + rnd() * 600, 1800 + rnd() * 800, 2.2 + rnd() * 1.5, 0.02, 0.9, (rnd() - 0.5) * 1.4, 0.6); } };
-  },
-  saturn(out, list) {
-    const s = loopNoise(list), bp = filt('bandpass', 700, 0.7), g = gainN(0.004); s.connect(bp); bp.connect(g); g.connect(out);
-    const sw = every(4, 10);
-    return { set() {}, step(now) { if (sw(now)) { const f = 350 + rnd() * 500, up = rnd() < 0.5; glide(out, f, up ? f * 2.1 : f * 0.5, 1.6 + rnd() * 1.4, 0.011, 'sine', (rnd() - 0.5) * 1.2); } } };
-  }
 };
 // each scene's loudness, so all sit about 10-15 dB under the radio (measured)
-const SC_TRIM = { tunnel: 0.75, sun: 1, hole: 0.7, helio: 2.4, earth: 3, jupiter: 1.8, saturn: 2.8 };
+const SC_TRIM = { sun: 1, hole: 0.7, helio: 2.4 };
 function buildScene(id) {
   const [name, arg] = id.split(':'), out = ac.createGain(), list = [];
   out.gain.value = 0; out.connect(sfxBus); out.gain.setTargetAtTime(SC_TRIM[name] || 1, ac.currentTime, 0.9);
@@ -703,8 +653,7 @@ function dropScene(s) {
   const t = ac.currentTime; s.out.gain.cancelScheduledValues(t); s.out.gain.setTargetAtTime(0, t, 0.6);
   setTimeout(() => { for (const n of s.list) { try { n.stop(); } catch (e) { /* already stopped */ } } s.out.disconnect(); }, 4000);
 }
-// called every frame with the place's scene ('tunnel', 'sun', 'hole' or 'hole:disc', ...) or null, and for the tunnel
-// how fast the ship goes (0..1)
+// called every frame with the place's scene ('sun', 'helio', 'hole' or 'hole:disc') or null
 export function setScene(id, k = 1) {
   if (!ac) return;
   if (!sfxOn || ac.state !== 'running') id = null;
