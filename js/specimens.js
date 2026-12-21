@@ -142,7 +142,7 @@ const OVR = {
 SPECIMENS.forEach(p => { p.reg = OVR[p.name] || FAM_REG[p.fam]; });
 export const TIERS = { R: { name: 'Rare', odds: 150, col: '#c9a24a' }, V: { name: 'Very rare', odds: 1000, col: '#e8789a' }, L: { name: 'Legendary', odds: 8000, col: '#d9532b' } };
 // set bonuses for completing a family (applied in main.js)
-export const BONUS = ['Harpoons fly 20% faster', '+10% metal from every catch', '+10% rare metals from every catch', '+10% water ice from every catch', '+1 tether', 'Chains last 1 s longer',
+export const BONUS = ['Beams reach 20% faster', '+10% metal from every catch', '+10% rare metals from every catch', '+10% water ice from every catch', '+1 beam', 'Chains last 1 s longer',
   'Tension builds 25% slower', 'Auto-capture 10% faster', 'Refinery 20% faster', 'A gold star on the hull'];
 export const REG_NAMES = { leo: 'Earth orbit', cislunar: 'Near the Moon', inner: 'Inner Solar System', mars: 'Mars', belt: 'Asteroid belt', jovian: 'Jupiter', outer: 'Outer Solar System', rings: "Saturn's rings", icegiant: 'Ice giants', kuiper: 'Kuiper Belt', interstellar: 'Beyond Pluto', '*': 'Anywhere' };
 export const inRegion = (p, reg) => p.reg[0] === '*' || p.reg.includes(reg);

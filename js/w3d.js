@@ -707,6 +707,58 @@ export function create3D(canvas) {
   function dropRock(mesh) { if (mesh) mesh.removeFromParent(); }
   function clearRocks() { while (rockRoot.children.length) rockRoot.children[0].removeFromParent(); }
 
+  // ---------- the capture beam: an electron beam from the emitter in a pod's nose to the rock it holds. The
+  // charge it leaves on the rock is what pulls (an electrostatic tractor); a real one would barely show, so the
+  // light here is for the eye. Additive and premultiplied, so it glows over the sky as well as over the ship ----------
+  const BADD = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor };
+  const beamRoot = new THREE.Group(); scene.add(beamRoot);
+  const B_VS = 'varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); vY=uv.y; gl_Position=projectionMatrix*mv; }';
+  const B_FS = `uniform vec3 uC; uniform float uK; uniform float uG; uniform float uL; uniform float uT; varying vec3 vN; varying vec3 vV; varying float vY;
+    void main(){ float f=abs(dot(normalize(vN),normalize(vV))); float core=pow(f,uK);
+      float s=vY*uL; float pulse=0.72+0.28*sin(s*5.-uT*22.)*sin(s*1.3+uT*3.);
+      float ends=smoothstep(0.,0.03,1.-vY)*(0.55+0.45*smoothstep(0.,0.25,vY));
+      vec3 c=uC*core*pulse*ends*uG; gl_FragColor=vec4(c,max(c.r,max(c.g,c.b))); }`;
+  const S_VS = 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }';
+  const S_FS = `uniform vec3 uC; uniform float uG; uniform float uP; varying vec3 vN; varying vec3 vV;
+    void main(){ float d=abs(dot(normalize(vN),normalize(vV))); float k=uP>0. ? pow(1.-d,uP)*smoothstep(0.,0.4,d) : pow(d,-uP); vec3 c=uC*k*uG; gl_FragColor=vec4(c,max(c.r,max(c.g,c.b))); }`;
+  const bSph = new THREE.SphereGeometry(1, 28, 18), bUp = new THREE.Vector3(0, 1, 0), bWhite = new THREE.Color(0xffffff);
+  const shellM = p => new THREE.ShaderMaterial({ ...BADD, uniforms: { uC: { value: new THREE.Color() }, uG: { value: 1 }, uP: { value: p } }, vertexShader: S_VS, fragmentShader: S_FS });
+  const beamPool = [];
+  function makeBeam() {
+    const g = new THREE.Group();
+    // a wide soft sheath, the beam itself, and a white-hot core
+    const layers = [[3.2, 5.5, 1.1, 0.2, 0], [1, 1.6, 1.8, 0.95, 0], [0.32, 0.45, 2.6, 1.9, 1]].map(([r0, r1, k, gain, hot]) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 24, 1, true), new THREE.ShaderMaterial({ ...BADD,
+        uniforms: { uC: { value: new THREE.Color() }, uK: { value: k }, uG: { value: gain }, uL: { value: 1 }, uT: { value: 0 } }, vertexShader: B_VS, fragmentShader: B_FS }));
+      m.userData.hot = hot; m.userData.g0 = gain; m.frustumCulled = false; g.add(m); return m; });
+    const ends = [0, 1].map(() => { const m = new THREE.Mesh(bSph, shellM(-3)); m.frustumCulled = false; g.add(m); return m; });
+    const rim = new THREE.Mesh(bSph, shellM(2.4)), halo = new THREE.Mesh(bSph, shellM(-2.5));
+    rim.frustumCulled = halo.frustumCulled = false; g.add(rim, halo);
+    beamRoot.add(g);
+    return { g, layers, ends, rim, halo };
+  }
+  // list: [{ a, b: [x, y, z] in the world, col, w: radius in metres, k: 0..1 strength, rock: { p, r } to wrap in the glow }]
+  function setBeams(list = [], t = 0) {
+    while (beamPool.length < list.length) beamPool.push(makeBeam());
+    beamPool.forEach((B, i) => {
+      const q = list[i]; B.g.visible = !!q; if (!q) return;
+      const A = new THREE.Vector3(...q.a), E = new THREE.Vector3(...q.b), d = E.clone().sub(A), L = d.length();
+      const col = new THREE.Color(q.col), hot = col.clone().lerp(bWhite, 0.65), k = q.k == null ? 1 : q.k, w = q.w || 0.09;
+      const on = L > 0.05;
+      for (const m of B.layers) {
+        m.visible = on; if (!on) continue;
+        m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(bUp, d.clone().divideScalar(L)); m.scale.set(w, L, w);
+        const u = m.material.uniforms; u.uC.value.copy(m.userData.hot ? hot : col); u.uG.value = m.userData.g0 * k; u.uL.value = L; u.uT.value = t + i * 0.37;
+      }
+      // the glow where the beam leaves the emitter, and where it strikes
+      [[A, w * 3, 1.1], [E, w * 4, 0.9]].forEach(([P, r, gn], j) => { const m = B.ends[j]; m.position.copy(P); m.scale.setScalar(r); m.material.uniforms.uC.value.copy(hot); m.material.uniforms.uG.value = gn * k; });
+      // the rock it holds, wrapped in the beam's colour
+      const R = q.rock; B.rim.visible = B.halo.visible = !!R;
+      if (R) for (const [m, s, gn] of [[B.rim, 1.12, 0.9], [B.halo, 2.4, 0.16]]) { m.position.set(...R.p); m.scale.setScalar(R.r * s); m.material.uniforms.uC.value.copy(col); m.material.uniforms.uG.value = gn * k; }
+    });
+  }
+
   // ---------- camera: rows are its x, y, z axes in the world (it looks along -z), f in CSS px, cx, cy the point
   // straight ahead on screen ----------
   function setNear(n = 0.3, F = 6000) { NEAR[0] = n; NEAR[1] = F; }
@@ -815,7 +867,7 @@ void main(){
   let shown = true;
   function render(o = {}) {
     if (!RT) return;
-    rockRoot.visible = o.rocks !== false;
+    rockRoot.visible = o.rocks !== false; beamRoot.visible = rockRoot.visible;
     // the strobe: two short flashes every two seconds
     if (shipInfo && shipInfo.strobe && o.t != null) { const u = o.t % 2; shipInfo.strobe.material.opacity = u < 0.08 || (u > 0.22 && u < 0.3) ? 0.95 : 0.12; }
     if (o.t != null) for (const q of orbiters) { const a = o.t * 0.3 + q.ph; q.o.position.set(q.x + Math.cos(a) * q.r, q.y + Math.sin(a * 1.7) * 0.4, Math.sin(a) * q.r * 0.75); q.o.rotation.y = -a + Math.PI / 2; }
@@ -924,7 +976,7 @@ void main(){
       renderer.render(postScene, postCam); post.uniforms.uAO.value = ao; shown = true; },
     renderer: () => renderer, size: () => [W, H, PR],
     setGfx, gfx: () => GFX, setMods, modSlots: () => modSlots, modBox: () => modBox,
-    THREE, scene, setLook, setShip, setBurn, addRock, dropRock, clearRocks, setCam, setLight, resize, render, hide, thumbs,
+    THREE, scene, setLook, setShip, setBurn, addRock, dropRock, clearRocks, setBeams, setCam, setLight, resize, render, hide, thumbs,
     get info() { return shipInfo; }, ship: () => ship, rocks: rockRoot
   };
 }

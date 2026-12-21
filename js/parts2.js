@@ -74,169 +74,204 @@ function reactor(g, x, y, z, r, L, shieldR) {
   for (const f of [0.15, 0.85]) { const h = mesh(torus(r * 1.04, 0.035, 6, 28), sm(0xd5582b, { r: 0.5, m: 0.1 }), x - 0.32 - L * f, y, z, g); h.rotation.y = PI / 2; }
 }
 
-// ---------- engines ----------
+// ---------- textured skins for parts: kept as they are by the renderer (decal), not baked into vertex colours ----------
+const TEX = {};
+function texMat(key, w, h, draw, o = {}) {
+  if (!TEX[key]) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = t.wrapT = THREE.RepeatWrapping; TEX[key] = t; }
+  const t = TEX[key].clone(); t.needsUpdate = true; t.repeat.set(o.rx || 1, o.ry || 1);
+  return new THREE.MeshStandardMaterial({ map: t, roughness: o.r ?? 0.4, metalness: o.m ?? 0.3, side: o.side ?? THREE.FrontSide });
+}
+// solar cells: blue-black squares in a silver grid, with the faint sheen of the cover glass
+const cellsMat = (rx, ry) => texMat('cells', 256, 256, (x, w, h) => {
+  x.fillStyle = '#b9bdc2'; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const gg = x.createLinearGradient(i * 64, j * 64, i * 64 + 64, j * 64 + 64); gg.addColorStop(0, '#2d4a92'); gg.addColorStop(1, '#17244f');
+    x.fillStyle = gg; x.fillRect(i * 64 + 3, j * 64 + 3, 58, 58); x.fillStyle = 'rgba(210,225,255,.16)'; for (let k = 1; k < 4; k++) x.fillRect(i * 64 + 3, j * 64 + 3 + k * 14.5, 58, 1); }
+}, { rx, ry, r: 0.26, m: 0.45, side: THREE.DoubleSide });
+const deco = o => { o.userData.decal = true; o.castShadow = true; o.receiveShadow = true; return o; };
+
+// an engine section at the end of a pod: a skirt over the thrust frame, with stiffening hoops
+function skirt(g, m, P, len = 0.42) {
+  const [x, y, z, r] = m;
+  lathe(g, [[r * 0.99, 0.03], [r * 1.02, 0], [r * 1.1, -len]], P('trim'), x, y, z);
+  for (const f of [0.25, 0.7]) { const h = mesh(torus(r * (1.02 + 0.08 * f) + 0.012, 0.022, 6, 28), steel(), x - len * f, y, z, g); h.rotation.y = PI / 2; }
+  return [x - len, y, z, r * 1.1];
+}
+// gimbal actuators: two struts from the thrust frame to the throat, so the engine can steer
+function gimbal(g, x, y, z, r) { for (const s of [1, -1]) { tube(g, [x + 0.06, y + s * r * 0.95, z], [x - 0.32, y + s * r * 0.45, z + 0.05], 0.03, steel(), 6); mesh(cyl(0.045, 0.045, 0.1, 8), darkM(), x + 0.06, y + s * r * 0.95, z, g); } }
+// the tail cone: a short painted shroud round the main engine, so a bigger engine still reads as part of the hull
+function shroud(g, hp, P, len, r1, bands = 0) {
+  const [ax, ay, az] = hp.aft, r0 = hp.aftR;
+  lathe(g, [[r0 * 1.0, 0.05], [r0 * 1.04, 0], [(r0 + r1) * 0.53, -len * 0.5], [r1, -len]], P('hull'), ax, ay, az);
+  const h = mesh(torus(r1 + 0.012, 0.035, 6, 32), P('trim'), ax - len, ay, az, g); h.rotation.y = PI / 2;
+  for (let k = 0; k < bands; k++) { const b = mesh(torus((r0 + r1) * 0.53 + 0.02 + (r1 - r0) * 0.25 * (k - 0.5), 0.028, 6, 32), sm(0xd5582b, { r: 0.5, m: 0.1 }), ax - len * (0.3 + 0.4 * k), ay, az, g); b.rotation.y = PI / 2; }
+  return ax - len;
+}
+// a magnetic nozzle: an open bell of field coils; the plasma never touches the walls
+function magNozzle(g, x, y, z, R, L, coil, core, coreI) {
+  const prof = []; for (let i = 0; i <= 14; i++) { const t = i / 14; prof.push([R * (0.32 + 0.68 * Math.sqrt(t)), -L * t]); }
+  lathe(g, prof, sm(0x5d5955, { r: 0.4, m: 0.75, side: THREE.DoubleSide }), x, y, z);
+  for (const t of [0.12, 0.45, 0.85]) { const h = mesh(torus(R * (0.32 + 0.68 * Math.sqrt(t)) + 0.05, 0.07 * R / 0.9, 8, 32), coil, x - L * t, y, z, g); h.rotation.y = PI / 2; }
+  noInk(mesh(new THREE.SphereGeometry(R * 0.28, 14, 10), glow(core, coreI), x - L * 0.15, y, z, g));
+  return [x - L * 0.5, y, z, R * 0.6];
+}
+// a roll-out solar wing: a blanket of cells between two booms, the roll drum at its root, tilted to the Sun
+function solarW(g, x, y, z, span, chord, s, tilt = 0.3) {
+  const w = sub(g, x, y, z, s * tilt, 0, 0);
+  const pl = deco(mesh(new THREE.PlaneGeometry(chord, span), cellsMat(Math.max(1, Math.round(chord / 0.5)), Math.max(1, Math.round(span / 0.5))), 0, 0, s * (0.3 + span / 2), w)); pl.rotation.x = -PI / 2;
+  for (const dx of [-chord / 2 - 0.03, chord / 2 + 0.03]) tube(w, [dx, 0, s * 0.22], [dx, 0, s * (span + 0.36)], 0.028, steel(), 6);
+  tube(w, [-chord / 2 - 0.08, 0, s * (span + 0.36)], [chord / 2 + 0.08, 0, s * (span + 0.36)], 0.06, white(), 12);
+  tube(w, [-chord / 2 - 0.08, 0, s * 0.22], [chord / 2 + 0.08, 0, s * 0.22], 0.1, darkM(), 14);
+  tube(w, [0, 0, 0], [0, 0, s * 0.22], 0.06, steel(), 8);
+}
+// a radiator fin on a pod: white panels with the coolant loops showing through, a warm glow along the hot edge
+function podFin(g, x, y, z, len, h, s, hot) {
+  const n = Math.max(2, Math.round(len / 0.7)), w = len / n;
+  for (let k = 0; k < n; k++) {
+    const hh = h * (1 - 0.12 * k / n);
+    const p = mesh(box(w - 0.04, hh, 0.04), sm(0xe2ded4, { r: 0.5, m: 0.04, e: hot ? 0xff7a35 : 0, ei: hot ? 0.04 : 0 }), x - (k + 0.5) * w, y + s * hh / 2, z, g); p.userData.noInk = true;
+    for (const dz of [-0.025, 0.025]) tube(g, [x - (k + 0.5) * w, y, z + dz], [x - (k + 0.5) * w, y + s * hh * 0.95, z + dz], 0.012, copper(), 5);
+  }
+  tube(g, [x, y, z], [x - len, y, z], 0.05, steel(), 8);
+  if (hot) noInk(tube(g, [x, y + s * h, z], [x - len, y + s * h * 0.88, z], 0.022, glow(0xff8a4a, 0.9), 6));
+}
+
+// ---------- engines: the main engine in the tail and the two in the pods, nothing on booms ----------
 // 1 Chemical · 3 Twin chemical · 5 Nuclear thermal · 8 Solar electric · 11 Nuclear electric · 16 Fusion · 19 Antimatter
 PARTS.eng = (g, hp, lv, L, out) => {
   const P = painter(L), st = stageOf('eng', lv), E = out.engines, [ax, ay, az] = hp.aft, M = hp.mounts;
   out.kind = ['chem', 'chem', 'ntr', 'sep', 'nep', 'fus', 'am'][st];
+  const podEnd = m => { lathe(g, [[m[3], 0.05], [m[3] * 0.97, 0]], darkM(), m[0], m[1], m[2]); };
   if (st === 0) {
-    E.push(nozzle(g, ax + 0.25, ay, az, hp.aftR * 0.78, hp.aftR * 2.2, { copper: true, ext: lv >= 2 }));
-    for (const m of M) podCap(g, m, P);
+    // one hydrogen-oxygen engine in the tail on its gimbal; small verniers at the ends of the pods
+    { const r = mesh(torus(hp.aftR * 0.82, 0.05, 8, 28), darkM(), ax + 0.02, ay, az, g); r.rotation.y = PI / 2; }
+    E.push(nozzle(g, ax + 0.12, ay, az, 0.44 + 0.03 * (lv - 1), 1.2 + 0.1 * (lv - 1), { copper: true, ext: lv >= 2 })); gimbal(g, ax, ay, az, hp.aftR * 0.7);
+    for (const m of M) { podCap(g, m, P); nozzle(g, m[0] - 0.12, m[1], m[2], 0.12, 0.3, { copper: true }); }
   } else if (st === 1) {
-    for (const m of M) E.push(nozzle(g, m[0] + 0.3, m[1], m[2], m[3] * 0.86, m[3] * 2.3, { copper: true, ext: lv >= 4 }));
-    tailPort(g, hp, P);
+    // a bigger main engine with a nozzle extension, and an engine at the end of each pod on its own skirt
+    E.push(nozzle(g, ax + 0.12, ay, az, 0.5 + 0.02 * (lv - 3), 1.4, { copper: true, ext: true })); gimbal(g, ax, ay, az, hp.aftR * 0.7);
+    for (const m of M) { const s = skirt(g, m, P, 0.36); E.push(nozzle(g, s[0] + 0.12, s[1], s[2], m[3] * 1.12, 1.05 + 0.15 * (lv - 3), { copper: true, ext: lv >= 4 })); gimbal(g, s[0], s[1], s[2], m[3] * 0.8); }
   } else if (st === 2) {
-    // nuclear thermal: the reactor on a short boom behind a shadow shield; hydrogen in the pods
-    const Lb = 1.2 + (lv - 5) * 0.35;
-    trussS(g, ax, ax - Lb, 0.5, ay, az);
-    reactor(g, ax - Lb, ay, az, 0.42, 1.1, 0.75);
-    E.push(nozzle(g, ax - Lb - 1.4, ay, az, 0.62, 1.5, { col: 0x5f5b56, ext: lv >= 7 }));
-    for (const m of M) podCap(g, m, P);
+    // nuclear thermal: the reactor sits inside a longer tail cone (the orange bands mark it), hydrogen from the pods
+    // runs through it and out of one wide dark nozzle; the pods keep chemical engines for quick turns
+    const end = shroud(g, hp, P, 0.6, 0.62, 2);
+    E.push(nozzle(g, end + 0.06, ay, az, 0.66 + 0.04 * (lv - 5), 1.45 + 0.1 * (lv - 5), { col: 0x4d4a46, ext: lv >= 7 }));
+    for (const m of M) { const s = skirt(g, m, P, 0.3); E.push(nozzle(g, s[0] + 0.1, s[1], s[2], m[3] * 0.95, 0.95, { col: 0x77736d })); }
+    for (const sg of [1, -1]) tube(g, [M[0][0] + 0.5, M[0][1] + 0.2, sg * (Math.abs(M[0][2]) - M[0][3] * 1.2)], [ax - 0.2, ay + 0.15, sg * 0.42], 0.045, white(), 8);
   } else if (st === 3) {
-    // solar electric: Hall thrusters in the pods, roll-out arrays on their outer sides
+    // solar electric: one big Hall thruster in the tail, a cluster in each pod, and a solar wing on each pod
+    const end = shroud(g, hp, P, 0.32, 0.58);
+    E.push(hall(g, end - 0.01, ay, az, 0.5, 0x6fb0ff, 1.7));
     const n = lv >= 10 ? 3 : 2;
-    for (const m of M) { lathe(g, [[m[3], 0.05], [m[3] * 0.97, 0]], darkM(), m[0], m[1], m[2]); for (let k = 0; k < n; k++) { const a = k / n * TAU + PI / 2; E.push(hall(g, m[0] - 0.02, m[1] + Math.sin(a) * m[3] * 0.48 * (n > 1 ? 1 : 0), m[2] + Math.cos(a) * m[3] * 0.48 * (n > 1 ? 1 : 0), m[3] * 0.38)); } }
-    const span = lv >= 10 ? 7.2 : lv >= 9 ? 6 : 4.6;
-    for (const p of hp.pods) solar(g, p.xm, p.y + p.r * 0.2, p.z + Math.sign(p.z) * p.r * 0.9, span, 1.9, Math.sign(p.z));
-    tailPort(g, hp, P);
+    for (const m of M) { podEnd(m); for (let k = 0; k < n; k++) { const a = k / n * TAU + PI / 2; E.push(hall(g, m[0] - 0.02, m[1] + Math.sin(a) * m[3] * 0.46, m[2] + Math.cos(a) * m[3] * 0.46, m[3] * 0.36)); } }
+    const span = 1.8 + 0.4 * (lv - 8);
+    for (const p of hp.pods) solarW(g, p.xm - 0.2, p.y + 0.05, p.z + Math.sign(p.z) * p.r * 0.92, span, 1.4, Math.sign(p.z), 0.28);
   } else if (st === 4) {
-    // nuclear electric: ion thrusters in the pods; a long boom, radiators along it, the reactor at its far end
-    const Lb = 3.6 + (lv - 11) * 0.6, rh = 1.3 + (lv - 11) * 0.2;
-    for (const m of M) { lathe(g, [[m[3], 0.05], [m[3] * 0.97, 0]], darkM(), m[0], m[1], m[2]); E.push(gridded(g, m[0] - 0.02, m[1], m[2], m[3] * 0.82, lv >= 13 ? 0xb594ff : 0x8fa8ff)); }
-    trussS(g, ax, ax - Lb, 0.5, ay, az);
-    for (const s of [1, -1]) radiatorS(g, ax - 0.5, ay, az + s * 0.28, Lb - 1.4, rh, s, 1);
-    reactor(g, ax - Lb, ay, az, 0.38, 0.9, 0.62);
-    lathe(g, [[0.4, 0], [0.42, -0.4], [0.02, -0.5]], darkM(), ax - Lb - 1.22, ay, az);
-    tailPort(g, hp, P);
-  } else if (st === 5) {
-    // fusion: a ring of fuel spheres, then the magnetic nozzle, a bowl of field coils where the pellets burn
-    trussS(g, ax, ax - 1.1, 0.6, ay, az);
-    const nb = lv >= 18 ? 8 : 6; for (let k = 0; k < nb; k++) { const a = k / nb * TAU; sphereS(g, 0.42, ax - 1.3, ay + Math.sin(a) * 1.05, az + Math.cos(a) * 1.05, P('alt', jit(k + 500))); }
-    X(mesh(cyl(0.5, 0.5, 1.6, 20), sm(0x6b6762, { r: 0.4, m: 0.7 }), ax - 1.6, ay, az, g));
-    const R = lv >= 17 ? 2.4 : 2.0, bx = ax - 2.4;
-    const bowl = []; for (let i = 0; i <= 16; i++) { const a = i / 16 * 1.2; bowl.push([Math.sin(a) * R, -R + Math.cos(a) * R]); }
-    lathe(g, bowl.map(([r, d]) => [r, R + d]), sm(0x8a857d, { r: 0.4, m: 0.6, side: THREE.DoubleSide }), bx, ay, az);
-    for (const a of [0.35, 0.75, 1.1]) { const h = mesh(torus(Math.sin(a) * R + 0.07, 0.09, 8, 32), copper(), bx - (1 - Math.cos(a)) * R, ay, az, g); h.rotation.y = PI / 2; }
-    for (const m of M) podCap(g, m, P);
-    noInk(mesh(new THREE.SphereGeometry(0.28, 12, 8), glow(0xffd9b0, 2.4), bx - R * 0.3, ay, az, g));
-    E.push([bx - R * 0.7, ay, az, R * 0.6]);
+    // nuclear electric: gridded ion engines in the tail and the pods; the reactor's heat goes out through radiator fins
+    // that grow along the tops and bottoms of the pods
+    const end = shroud(g, hp, P, 0.4, 0.62, 1);
+    E.push(gridded(g, end - 0.01, ay, az, 0.56, lv >= 13 ? 0xb594ff : 0x8fa8ff));
+    for (const m of M) { podEnd(m); E.push(gridded(g, m[0] - 0.02, m[1], m[2], m[3] * 0.84, lv >= 13 ? 0xb594ff : 0x8fa8ff)); }
+    const len = 1.7 + 0.12 * (lv - 11), h = 0.62 + 0.07 * (lv - 11);
+    for (const p of hp.pods) for (const s of [1, -1]) podFin(g, p.xf - 0.25, p.y + s * p.r * 0.93, p.z, len, h, s, true);
   } else {
-    // antimatter: a magnetic bottle, then a broad mirror that throws the light back
-    trussS(g, ax, ax - 2.4, 0.55, ay, az);
-    for (let k = 0; k < 4; k++) { const h = mesh(torus(0.6, 0.1, 8, 28), copper(), ax - 0.6 - k * 0.48, ay, az, g); h.rotation.y = PI / 2; }
-    noInk(X(mesh(cyl(0.28, 0.28, 1.8, 16), glow(0xb18cff, 1.2), ax - 1.32, ay, az, g)));
-    const R = lv >= 20 ? 3.4 : 2.8, bx = ax - 2.6, prof = [];
-    for (let i = 0; i <= 18; i++) { const a = i / 18 * 0.75; prof.push([Math.sin(a) * R * 1.5, (1 - Math.cos(a)) * R * 1.5]); }
-    lathe(g, prof, sm(0xcfd3d6, { r: 0.12, m: 0.95, side: THREE.DoubleSide }), bx - 0.2, ay, az);
-    noInk(mesh(new THREE.SphereGeometry(0.25, 12, 8), glow(0xffffff, 2.6), bx - 1.0, ay, az, g));
-    for (const m of M) podCap(g, m, P);
-    E.push([bx - 1.0, ay, az, R * 0.5]);
+    // fusion, then antimatter: magnetic nozzles in the tail and the pods, and bigger radiator fins
+    const am = st === 6, coil = am ? sm(0xd0d3d8, { r: 0.15, m: 0.95 }) : copper();
+    const end = shroud(g, hp, P, 0.45, 0.66, 0);
+    E.push(magNozzle(g, end + 0.02, ay, az, 0.95 + 0.06 * (lv - 16), 1.25, coil, am ? 0xc9a2ff : 0xffd9b0, am ? 2.8 : 2.4));
+    for (const m of M) { podEnd(m); E.push(magNozzle(g, m[0] + 0.02, m[1], m[2], m[3] * 1.15, 0.7, coil, am ? 0xc9a2ff : 0xffd9b0, 2)); }
+    const len = 2.3 + 0.1 * (lv - 16), h = 0.95 + 0.05 * (lv - 16);
+    for (const p of hp.pods) for (const s of [1, -1]) podFin(g, p.xf - 0.2, p.y + s * p.r * 0.93, p.z, len, h, s, true);
   }
 };
 
 // ---------- tanks ----------
 // 1 Tank 30 t · 4 Composite tanks 55 t · 9 Ice refinery 125 t · 11 Modular tanks 170 t · 16 Depot 340 t
+// The propellant is in the pods, so the hull grows them (and, from the modular stage, the pylons). Here: the refinery.
 PARTS.tank = (g, hp, lv, L, out) => {
-  const P = painter(L), st = stageOf('tank', lv), b = hp.belly, xm = (b.x0 + b.x1) / 2, Lb = b.x1 - b.x0;
-  const pylon = (x, y0, y1, z) => { mesh(box(0.5, y0 - y1, 0.06), P('trim'), x, (y0 + y1) / 2, z, g); };
-  if (st === 0) { if (lv >= 2) { const r = 0.32 + (lv - 2) * 0.05, l = Math.min(Lb, 2.2 + (lv - 2) * 0.5); tankS(g, xm, b.y - r * 0.85, 0, r, l, P, 'belly'); } }
-  else if (st === 1) {
-    // composite overwrapped tanks: carbon fibre, gold bands
-    const r = 0.4 + (lv - 4) * 0.025, l = Math.min(Lb + 0.4, 2.6 + (lv - 4) * 0.12);
-    for (const s of [1, -1]) tankS(g, xm, b.y - r * 0.7, s * b.w * 0.55, r, l, P, 'belly', { mat: sm(0x2a2a2c, { r: 0.42, m: 0.3, bump: 0.4 }), strap: gold(), cols: 6 });
-    if (lv >= 7) radiatorS(g, b.x0 + 0.2, b.y - 0.05, 0, 1.4, 0.7, 1);
-  } else if (st === 2) {
-    // the ice refinery: a melter and an electrolyser, spheres of hydrogen and oxygen under the belly
-    for (const [dz, r] of [[0.55, 0.5], [-0.55, 0.42]]) sphereS(g, r, xm, b.y - r * 0.9, dz * b.w, P('alt', jit(dz * 9 + 600)));
-    const s = hp.spine; tankS(g, (s.x0 + s.x1) / 2 - 0.4, s.y + 0.28, 0, 0.3, 1.6, P, 'trim', { mat: sm(0x5a5652, { r: 0.4, m: 0.6 }) });
-    radiatorS(g, s.x0 + 0.1, s.y + 0.2, 0.35, 1.6, 0.9, 1, 1); radiatorS(g, s.x0 + 0.1, s.y + 0.2, -0.35, 1.6, 0.9, -1, 1);
-  } else if (st === 3) {
-    // modular drop tanks on pylons
-    const n = lv >= 13 ? 4 : 2, r = 0.42 + (lv - 11) * 0.03, l = 2.6 + (lv - 11) * 0.25;
-    for (let k = 0; k < n; k++) { const z = (n === 2 ? (k ? 1 : -1) * 0.62 : [-1.5, -0.5, 0.5, 1.5][k] * 0.62) * b.w, y = b.y - 0.45 - r; pylon(xm, b.y, y + r * 0.6, z); tankS(g, xm, y, z, r, l, P, k % 2 ? 'alt' : 'hull'); }
-  } else {
-    // the depot: big insulated tanks wrapped in gold foil, held on a frame under the ship
-    const n = lv >= 18 ? 3 : 2, r = 0.75 + (lv - 16) * 0.06, l = Math.max(4, Lb + 1.6);
-    for (let k = 0; k < n; k++) { const z = (k - (n - 1) / 2) * (r * 2.15), y = b.y - 0.55 - r; pylon(xm - l * 0.25, b.y, y + r * 0.7, z); pylon(xm + l * 0.25, b.y, y + r * 0.7, z); tankS(g, xm, y, z, r, l, P, 'hull', { mat: gold(), strap: P('trim'), cols: 6 }); }
-  }
+  const P = painter(L), st = stageOf('tank', lv), b = hp.belly;
+  if (st < 2) return;
+  // the ice refinery, a blister along the belly: ice from the hold is melted, split into hydrogen and oxygen, and
+  // pumped into the pods; its radiators run down both sides and the melter's sight glass glows
+  const y0 = b.y + 0.06, x0 = b.x0 + 0.1, x1 = b.x1 - 0.15;
+  const bl = body([{ x: x0, w: 0.06, t: 0.03, b: 0.04, y: y0 }, { x: x0 + 0.45, w: 0.58, t: 0.1, b: 0.3, y: y0 - 0.05 }, { x: x1 - 0.5, w: 0.6, t: 0.1, b: 0.34, y: y0 - 0.07 }, { x: x1, w: 0.12, t: 0.06, b: 0.08, y: y0 - 0.02 }]);
+  skin(bl, g, { rows: [0, bl.u(x0 + 0.45), bl.u((x0 + x1) / 2), bl.u(x1 - 0.5), bl.n - 1], cols: evenCols(6, TAU / 12), paint: (r, c, p, n, id) => r === 2 ? P('trim') : P(n.y < -0.6 ? 'belly' : 'alt', jit(id + 520)) });
+  const ym = y0 - 0.07 - 0.34;
+  mesh(box(0.5, 0.03, 0.3), darkM(), x1 - 0.85, ym + 0.025, 0, g);
+  noInk(mesh(box(0.42, 0.02, 0.22), glow(0xffa25a, 1.2), x1 - 0.85, ym + 0.01, 0, g));             // the sight glass
+  for (const s of [1, -1]) for (let k = 0; k < 7; k++) {                                            // radiator slats
+    const x = x0 + 0.6 + k * (x1 - x0 - 1.0) / 6, sl = mesh(box(0.16, 0.22, 0.02), sm(0xe0dcd2, { r: 0.5, m: 0.05 }), x, y0 - 0.2, s * 0.6, g); sl.rotation.x = s * 0.5; sl.userData.noInk = true; }
+  const p0 = hp.pods[0];
+  for (const s of [1, -1]) tube(g, [x0 + 0.5, y0 - 0.1, s * 0.5], [p0.xm + 0.8, p0.y - 0.2, s * (Math.abs(p0.z) - p0.r * 0.9)], 0.04, white(), 8);
+  if (st >= 4) for (const s of [1, -1]) mesh(cyl(0.07, 0.07, 0.25, 10), steel(), p0.xb + 0.5, p0.y + p0.r + 0.05, s * Math.abs(p0.z), g);   // vent valves on the cold tanks
 };
 
-// ---------- shields ----------
+// ---------- shields: the chassis itself gets tougher ----------
 // 1 Whipple shield · 4 Water walls · 7 Titanium vault · 11 Heavy shielding · 15 Magnetic shield · 18 Dust shield
+const tint2 = (c, k) => { const q = new THREE.Color(c); q.multiplyScalar(k); return q.getHex(); };
 PARTS.shield = (g, hp, lv, L, out) => {
   const P = painter(L), st = stageOf('shield', lv), B = hp.body, Z = hp.armour;
-  const layer = (zones, m, off, nx, ny, gap) => { for (const [x0, x1, t0, t1] of zones) { const u0 = B.u(x0), u1 = B.u(x1);
-    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) patch(B, g, u0 + (u1 - u0) * i / nx, u0 + (u1 - u0) * (i + 1) / nx, t0 + (t1 - t0) * j / ny, t0 + (t1 - t0) * (j + 1) / ny, typeof m === 'function' ? m(i, j) : m, { off, gap, res: 0.08 }); } };
+  const layer = (zones, m, off, nx, ny, gap, posts = 0) => { for (const [x0, x1, t0, t1] of zones) { const u0 = B.u(x0), u1 = B.u(x1);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const ua = u0 + (u1 - u0) * i / nx, ub = u0 + (u1 - u0) * (i + 1) / nx, ta = t0 + (t1 - t0) * j / ny, tb = t0 + (t1 - t0) * (j + 1) / ny;
+      patch(B, g, ua, ub, ta, tb, typeof m === 'function' ? m(i, j) : m, { off, gap, res: 0.08 });
+      if (posts) for (const [uu, tt] of [[ua + (ub - ua) * 0.15, ta + (tb - ta) * 0.15], [ub - (ub - ua) * 0.15, tb - (tb - ta) * 0.15]]) { const p = B.P(uu, tt), n = B.N(uu, tt); tube(g, p.toArray(), p.clone().addScaledVector(n, off).toArray(), posts, steel(), 6); } } } };
   if (st === 0) {
-    // Whipple: thin aluminium bumpers held off the hull, so a grain of dust vaporises before it reaches the wall
-    const al = sm(0xb3b1ab, { r: 0.42, m: 0.7 }); al.userData.noCast = true;
-    layer(Z.slice(0, lv >= 3 ? 4 : lv >= 2 ? 3 : 2), al, 0.11, 3, 2, 0.05);
+    // Whipple: bare aluminium bumpers held off the hull on posts; a grain of dust vaporises on the bumper first
+    const al = sm(0xa3aab1, { r: 0.28, m: 0.85 }); al.userData.noCast = true;
+    layer(Z.slice(0, lv >= 3 ? 6 : lv >= 2 ? 4 : 2), al, 0.12, 3, 2, 0.05, 0.018);
   } else if (st === 1) {
-    // water walls: bladders of water in quilted fabric, the best shield for its mass against solar particles
-    const f = fabric(); f.userData.noCast = true;
-    layer(Z.slice(0, 4 + (lv - 4)), f, 0.08, 6, 3, 0.03);
+    // water walls: quilted bladders of water round the cabin, the best shield for its mass against solar particles
+    const f = sm(0xe7e1cf, { r: 0.92, m: 0, bump: 0.5 }); f.userData.noCast = true;
+    layer(Z.slice(0, 4 + (lv - 4)), f, 0.09, 7, 4, 0.035);
   } else if (st === 2) {
-    const t = ti(); t.userData.noCast = true; layer(Z.slice(0, 3 + (lv - 7)), t, 0.07, 3, 2, 0.04);
-  } else if (st === 3) {
+    // a titanium vault: gunmetal plates on posts, a storm shelter for the pilot in a solar storm
+    const t = sm(0x5d636b, { r: 0.34, m: 0.82, bump: 0.25 }); t.userData.noCast = true;
+    layer(Z.slice(0, 4 + (lv - 7)), t, 0.1, 3, 2, 0.045, 0.022);
+  }
+  if (st >= 3) {
+    // heavy shielding: thick plates of polyethylene and metal all over the hull, a little uneven, as layered armour is
     const c = (i, j) => { const m = sm(tint2(0x3a3a3c, 0.9 + ((i * 7 + j * 3) % 5) * 0.04), { r: 0.75, m: 0.1, bump: 0.3 }); m.userData.noCast = true; return m; };
-    layer(Z, c, 0.09, 5, 3, 0.035);
-  } else if (st === 4) {
-    // superconducting coils: a field strong enough to turn charged particles aside
-    const n = lv >= 16 ? 3 : 2, r = hp.wide + 0.6 + (lv - 15) * 0.15;
-    for (let k = 0; k < n; k++) { const x = hp.coils[0] + (hp.coils[1] - hp.coils[0]) * (n === 1 ? 0.5 : k / (n - 1)); const h = mesh(torus(r, 0.12, 10, 40), white(), x, hp.coilY, 0, g); h.rotation.y = PI / 2;
-      const hc = mesh(torus(r, 0.07, 8, 40), copper(), x - 0.13, hp.coilY, 0, g); hc.rotation.y = PI / 2;
-      for (let s = 0; s < 4; s++) { const a = s / 4 * TAU + PI / 4; tube(g, [x, hp.coilY + Math.sin(a) * hp.wide * 0.7, Math.cos(a) * hp.wide * 0.7], [x, hp.coilY + Math.sin(a) * (r - 0.1), Math.cos(a) * (r - 0.1)], 0.04, steel()); } }
-  } else {
-    // a dust shield ahead of the bow: at a tenth of light speed a grain of dust strikes like a bullet
-    const [nx, ny] = hp.nose, R = 1.5 + (lv - 18) * 0.35;
-    tube(g, [nx - 0.2, ny, 0], [nx + 2.2, ny, 0], 0.06, steel()); trussS(g, nx, nx + 2.0, 0.3, ny, 0);
-    const prof = []; for (let i = 0; i <= 10; i++) { const a = i / 10 * 0.35; prof.push([Math.sin(a) * R * 3, (1 - Math.cos(a)) * R * 3]); }
-    lathe(g, prof, sm(0xa8a49a, { r: 0.45, m: 0.75, side: THREE.DoubleSide }), nx + 2.6, ny, 0);
-    const h = mesh(torus(R * 3 * Math.sin(0.35), 0.06, 6, 40), darkM(), nx + 2.6 - (1 - Math.cos(0.35)) * R * 3, ny, 0, g); h.rotation.y = PI / 2;
+    layer(Z, c, 0.1, 5, 3, 0.035);
+  }
+  if (st >= 4) {
+    // superconducting loops: one round the ship through both pods, then a second over the back; their field turns
+    // charged particles aside
+    const p = hp.pods[0], R = Math.abs(p.z), wm = sm(0xdedbd3, { r: 0.45, m: 0.05 });
+    const h1 = mesh(torus(R, 0.1 + 0.01 * (lv - 15), 10, 72), wm, p.xm, p.y, 0, g); h1.rotation.x = PI / 2;
+    const c1 = mesh(torus(R, 0.055, 8, 72), copper(), p.xm, p.y + 0.07, 0, g); c1.rotation.x = PI / 2;
+    if (lv >= 16) { const x = -0.45, r2 = 1.95; const h2 = mesh(torus(r2, 0.09, 10, 64), wm, x, 0.05, 0, g); h2.rotation.y = PI / 2;
+      const c2 = mesh(torus(r2, 0.05, 8, 64), copper(), x - 0.07, 0.05, 0, g); c2.rotation.y = PI / 2;
+      for (const a of [0.55, PI - 0.55, PI + 0.9, TAU - 0.9]) tube(g, [x, 0.05 + Math.sin(a) * 1.05, Math.cos(a) * 1.35], [x, 0.05 + Math.sin(a) * (r2 - 0.08), Math.cos(a) * (r2 - 0.08)], 0.035, steel(), 6); }
+  }
+  if (st >= 5) {
+    // the dust shield: a layered ceramic and beryllium skin on the leading edges, the nose below the canopy;
+    // at a tenth of light speed a grain of dust strikes like a bullet
+    const cer = sm(0xb9b6ae, { r: 0.7, m: 0.15, bump: 0.45 }); cer.userData.noCast = true;
+    layer([[2.1, 4.25, -1.25, 0.35], [2.1, 4.25, PI - 0.35, PI + 1.25], [2.1, 4.25, PI + 1.25, TAU - 1.25]], cer, 0.05, 4, 2, 0.03);
   }
 };
-const tint2 = (c, k) => { const q = new THREE.Color(c); q.multiplyScalar(k); return q.getHex(); };
 
-// ---------- capture ----------
-// 1 Capture tether · 2 Two tethers · 5 Net and turret · 8 Robot arm · 11 Drones and furnace · 15 Swarm and refinery · 18 Capture bag
-function launcher(g, x, y, z, P, out) {
-  X(mesh(cyl(0.11, 0.13, 0.9, 16), darkM(), x, y, z, g)); X(mesh(cyl(0.16, 0.16, 0.18, 16), P('accent'), x - 0.3, y, z, g));
-  const drum = mesh(cyl(0.2, 0.2, 0.2, 18), steel(), x - 0.55, y, z, g); drum.rotation.x = PI / 2;
-  const tip = mesh(new THREE.ConeGeometry(0.08, 0.26, 12), sm(0xd5582b, { r: 0.45, m: 0.3 }), x + 0.55, y, z, g); tip.rotation.z = -PI / 2;
-  out.tips.push([x + 0.68, y, z]);
-}
-function drone(g, x, y, z, s, P) {
-  const B = body([{ x: -0.35, w: 0.05, t: 0.04 }, { x: -0.2, w: 0.24, t: 0.14, b: 0.1 }, { x: 0.18, w: 0.24, t: 0.14, b: 0.1 }, { x: 0.34, w: 0.05, t: 0.04 }]);
-  const gg = sub(g, x, y, z); gg.scale.setScalar(s);
-  skin(B, gg, { rows: [0, 1.5, B.n - 1], cols: evenCols(4, PI / 4), paint: (r, c, p, n, id) => P(r ? 'accent' : 'alt', jit(id + 700)), gap: 0.012 });
-  noInk(mesh(new THREE.SphereGeometry(0.04, 8, 6), glow(0x8af5ff, 1.8), 0.3, 0, 0, gg));
-  for (const dz of [-0.28, 0.28]) X(mesh(cyl(0.06, 0.08, 0.1, 10), darkM(), -0.05, 0, dz, gg));
+// ---------- capture: an electron-beam tractor in the nose of each pod ----------
+// 1 Electron beam · 2 Twin beams · 5 Focusing coils · 8 Heavy emitters · 11 Beam furnace · 15 Plasma beam · 18 Field net
+// The beam charges a rock, the ship takes the opposite charge, and the two pull together: the 'electrostatic tractor',
+// a real idea for moving space debris. The colour is the game's: a real beam would barely show.
+export const BEAM = [0x4fb8ff, 0x48e0ff, 0x5cffb0, 0xffd25a, 0xff8a3d, 0xff58d0, 0xe2d4ff];
+function emitter(g, x, y, z, st, col, P, out) {
+  const rh = 0.14 + 0.028 * st, e = sub(g, x, y, z);
+  X(mesh(cyl(rh * 1.25, rh * 1.45, 0.42, 24), darkM(), -0.12, 0, 0, e));                         // the gun housing, set into the nose
+  { const c = mesh(torus(rh * 1.3, 0.035, 8, 28), P('accent'), 0.08, 0, 0, e); c.rotation.y = PI / 2; }
+  const lens = noInk(mesh(new THREE.SphereGeometry(rh, 20, 12, 0, TAU, 0, PI / 2), glow(col, 1.3 + 0.15 * st), 0.09, 0, 0, e)); lens.rotation.z = -PI / 2;
+  noInk(mesh(new THREE.SphereGeometry(rh * 0.42, 12, 8), glow(0xffffff, 2.2), 0.13, 0, 0, e));
+  if (st >= 2) for (let k = 0; k < (st >= 3 ? 3 : 2); k++) { const h = mesh(torus(rh * 1.48 + 0.02 * k, 0.04, 8, 28), copper(), -0.06 - k * 0.12, 0, 0, e); h.rotation.y = PI / 2; }
+  if (st >= 3) for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + PI / 4, f = mesh(box(0.34, 0.03, 0.16), sm(0xdedbd3, { r: 0.5, m: 0.05 }), -0.2, Math.sin(a) * rh * 1.65, Math.cos(a) * rh * 1.65, e); f.rotation.x = -a; }
+  if (st >= 4) { const r = noInk(mesh(torus(rh * 1.32, 0.02, 6, 28), glow(col, 1.4), 0.1, 0, 0, e)); r.rotation.y = PI / 2; }
+  if (st >= 6) for (let k = 0; k < 6; k++) { const a = k / 6 * TAU; noInk(mesh(new THREE.SphereGeometry(0.05, 8, 6), glow(col, 1.8), 0.07, Math.sin(a) * rh * 1.75, Math.cos(a) * rh * 1.75, e)); }
+  out.tips.push([x + 0.16, y, z]);
 }
 PARTS.grab = (g, hp, lv, L, out) => {
-  const P = painter(L), st = stageOf('grab', lv), [cx, cy, cz] = hp.chin, b = hp.belly;
-  if (st === 0) launcher(g, cx, cy - 0.12, cz, P, out);
-  else if (st === 1) for (const s of [1, -1]) launcher(g, cx, cy - 0.12, s * 0.42, P, out);
-  else if (st === 2) {
-    // a turret under the chin: a net canister and a harpoon in one mount that turns
-    const t = mesh(new THREE.SphereGeometry(0.42, 24, 12, 0, TAU, PI / 2, PI / 2), P('trim'), cx, cy, cz, g);
-    X(mesh(cyl(0.2, 0.22, 0.7, 18), P('accent'), cx + 0.35, cy - 0.28, 0.16, g)); launcher(g, cx + 0.2, cy - 0.3, -0.2, P, out);
-  } else if (st === 3 || st === 4 || st === 5) {
-    // a jointed arm, folded under the belly, with a three-fingered hand
-    const y = b.y - 0.18, x0 = b.x0 + 0.4, x1 = cx + 0.2;
-    const joint = (x, z) => { const j = mesh(cyl(0.16, 0.16, 0.24, 18), steel(), x, y, z, g); return j; };
-    joint(x0, 0); tube(g, [x0, y - 0.02, 0], [x1, y - 0.02, 0.3], 0.1, P('alt'), 14); joint(x1, 0.3); tube(g, [x1, y - 0.16, 0.3], [x0 + 0.8, y - 0.2, -0.35], 0.085, P('alt'), 14);
-    joint(x0 + 0.8, -0.35); for (const a of [0, 2.1, 4.2]) tube(g, [x0 + 0.8, y - 0.2, -0.35], [x0 + 0.55, y - 0.2 + Math.sin(a) * 0.18, -0.35 + Math.cos(a) * 0.18], 0.03, darkM());
-    out.tips.push([x1 + 0.2, y, 0.3]);
-    if (st >= 4) { const n = st === 5 ? 4 : 2; for (let k = 0; k < n; k++) drone(g, b.x0 + 0.6 + (k >> 1) * 0.95, b.y - 0.1 - 0.16, ((k & 1) ? -1 : 1) * b.w * 0.7, 1, P); }
-    if (st === 5) { const s = hp.spine; mesh(new THREE.CapsuleGeometry(0.24, 0.8, 4, 16), sm(0x5a5652, { r: 0.4, m: 0.6 }), (s.x0 + s.x1) / 2, s.y + 0.25, 0, g).rotation.z = PI / 2; }
-  } else {
-    // the capture bag, folded in its drum at the bow until a rock is close
-    const [nx, ny] = hp.nose;
-    X(mesh(cyl(0.65, 0.65, 1.3, 28), fabric(), nx + 0.4, ny, 0, g));
-    for (const k of [-0.5, 0, 0.5]) { const h = mesh(torus(0.66, 0.035, 6, 32), P('accent'), nx + 0.4 + k, ny, 0, g); h.rotation.y = PI / 2; }
-    for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + PI / 4; tube(g, [nx - 0.3, ny + Math.sin(a) * 0.3, Math.cos(a) * 0.3], [nx + 1.1, ny + Math.sin(a) * 0.68, Math.cos(a) * 0.68], 0.035, steel()); }
-    out.tips.push([nx + 1.1, ny, 0]);
-  }
+  const P = painter(L), st = stageOf('grab', lv), col = BEAM[st];
+  out.beam = { col, n: st >= 1 ? 2 : 1, st };
+  for (const [x, y, z] of (st === 0 ? hp.emit.slice(0, 1) : hp.emit)) emitter(g, x - 0.05, y, z, st, col, P, out);
 };
 
 // ---------- modules: ten machines, each in its own socket on the hull ----------

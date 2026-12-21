@@ -228,10 +228,10 @@ function heron(g, name, no) {
 // =====================================================================================================
 // The upgrade parts. Each system has a few visible stages, tied to its levels, and always fits the same hardpoint.
 export const STAGES = {
-  eng: [[1, 'Chemical', 'RL10 hydrogen-oxygen'], [3, 'Twin chemical', 'two engines'], [5, 'Nuclear thermal', 'NERVA'], [8, 'Solar electric', 'Hall thrusters'], [11, 'Nuclear electric', 'reactor on a boom'], [16, 'Fusion', 'Daedalus pulse engine'], [19, 'Antimatter', 'photon rocket']],
+  eng: [[1, 'Chemical', 'RL10 hydrogen-oxygen'], [3, 'Twin chemical', 'two engines'], [5, 'Nuclear thermal', 'NERVA'], [8, 'Solar electric', 'Hall thrusters'], [11, 'Nuclear electric', 'ion engines and radiators'], [16, 'Fusion', 'magnetic nozzles'], [19, 'Antimatter', 'antimatter-heated plasma']],
   tank: [[1, 'Tank', '30 t'], [4, 'Composite tanks', '55 t'], [9, 'Ice refinery', '125 t'], [11, 'Modular tanks', '170 t'], [16, 'Depot', '340 t']],
-  shield: [[1, 'Whipple shield', 'thin bumper plates'], [4, 'Water walls', 'water and polyethylene'], [7, 'Titanium vault', 'storm shelter'], [11, 'Heavy shielding', 'a collar of plates'], [15, 'Magnetic shield', 'superconducting coils'], [18, 'Dust shield', 'a disc flown ahead']],
-  grab: [[1, 'Capture tether', 'one harpoon'], [2, 'Two tethers', 'barbed harpoons'], [5, 'Net and turret', 'three tethers'], [8, 'Robot arm', 'four tethers'], [11, 'Drones and furnace', 'solar furnace'], [15, 'Swarm and refinery', 'plasma refinery'], [18, 'Capture bag', 'for whole boulders']]
+  shield: [[1, 'Whipple shield', 'thin bumper plates'], [4, 'Water walls', 'water and polyethylene'], [7, 'Titanium vault', 'storm shelter'], [11, 'Heavy shielding', 'a collar of plates'], [15, 'Magnetic shield', 'superconducting coils'], [18, 'Dust shield', 'ceramic nose armour']],
+  grab: [[1, 'Electron beam', 'one emitter'], [2, 'Twin beams', 'one in each pod'], [5, 'Focusing coils', 'longer reach'], [8, 'Heavy emitters', 'heavier rocks'], [11, 'Beam furnace', 'heats the rock'], [15, 'Plasma beam', 'breaks up rubble'], [18, 'Field net', 'a whole cluster']]
 };
 export const stageOf = (sys, lv) => { let k = 0; STAGES[sys].forEach((s, i) => { if (lv >= s[0]) k = i; }); return k; };
 

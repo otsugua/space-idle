@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Space Idle</title>
-<meta name="claude:search" content="Space Idle is an idle space exploration game for the browser, tablet and phone, drawn like a 1970s printed illustration with halftone dots: you fly a one-person ship from Earth to the edge of the Solar System, harpoon asteroids and comets for metal and ice, and upgrade engines, tank, shields and capture through twenty levels each. Aim the harpoon ahead of moving rocks, pull heavy ones in without snapping the tether, and collect 100 rare specimens based on real meteorites and asteroids. A catalogue lists the real asteroid types, the rare finds and nineteen worlds, which you can turn and zoom in 3D. Trips, distances, radiation and light-speed letters from home are based on real physics.">
+<meta name="claude:search" content="Space Idle is an idle space exploration game for the browser, tablet and phone, drawn like a 1970s printed illustration with halftone dots: you fly a one-person ship from Earth to the edge of the Solar System, catch asteroids and comets with a capture beam for metal and ice, and upgrade engines, tank, shields and capture through twenty levels each. Lock the beam on moving rocks, pull heavy ones in without losing hold, and collect 100 rare specimens based on real meteorites and asteroids. A catalogue lists the real asteroid types, the rare finds and nineteen worlds, which you can turn and zoom in 3D. Trips, distances, radiation and light-speed letters from home are based on real physics.">
 <meta name="theme-color" content="#15110e">
 <meta name="description" content="Space Idle: a one-person ship, from Earth orbit to the edge of the Solar System and on to the stars. An idle game where every fact is real.">
 <link rel="manifest" href="manifest.webmanifest">
@@ -302,6 +302,10 @@ body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opac
 .htabs{display:flex;gap:4px}
 .htabs button{min-height:40px;padding:0 14px;border:1.5px solid var(--rule);font:700 12px var(--fh);letter-spacing:calc(.24em * var(--lsk));text-transform:uppercase;position:relative}
 .htabs button[aria-selected=true]{background:var(--cream);color:var(--ink);border-color:var(--cream)}
+.paints{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:12px}
+.pnt{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border:1.5px solid var(--rule);text-align:left;font:700 11px var(--fh);letter-spacing:calc(.18em * var(--lsk));text-transform:uppercase;color:inherit}
+.pnt[aria-pressed=true]{border-color:var(--cream);background:rgba(var(--cream-rgb),.14)}
+.pnt i{width:34px;height:18px;flex:none;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.4)}
 .htabs i{position:absolute;top:-4px;right:-4px;width:9px;height:9px;border-radius:50%;background:var(--verm)}
 #hName{font-size:clamp(22px,3vw,34px)}
 #hTop{right:auto;max-width:calc(50vw - 190px)}
@@ -875,7 +879,7 @@ body:has(.card:not([hidden])) #storm{visibility:hidden}
 </style>
 </head>
 <body>
-<canvas id="gl" aria-label="Space. Tap an asteroid to harpoon it, or drag to look around your ship. The menu opens your ship."></canvas>
+<canvas id="gl" aria-label="Space. Tap an asteroid to catch it with the beam, or drag to look around your ship. The menu opens your ship."></canvas>
 <canvas id="g3" aria-hidden="true"></canvas>
 <canvas id="fg"></canvas>
 <div id="fx"><div id="streak" hidden><b id="skN">×2</b><span><i>Streak</i><em id="skB"></em></span><u><s id="skBar"></s></u></div></div>
@@ -936,7 +940,7 @@ body:has(.card:not([hidden])) #storm{visibility:hidden}
   <section id="sheetSet" class="panel" hidden aria-label="Settings">
     <div class="ph"><div><p class="k">Ship's computer</p><h2 class="pt">Settings</h2></div><button class="close" aria-label="Close">×</button></div>
     <div class="sw"><div><p><b>Music</b></p><p class="note">The on-board radio: ambient and deep techno, composed by the ship. Open the radio from the menu to choose.</p></div><button id="swMusic" class="tog" role="switch" aria-checked="true" aria-label="Music">ON</button></div>
-    <div class="sw"><div><p><b>Sound effects</b></p><p class="note">Tethers, captures, engines and alarms.</p></div><button id="swSfx" class="tog" role="switch" aria-checked="true" aria-label="Sound effects">ON</button></div>
+    <div class="sw"><div><p><b>Sound effects</b></p><p class="note">Beams, captures, engines and alarms.</p></div><button id="swSfx" class="tog" role="switch" aria-checked="true" aria-label="Sound effects">ON</button></div>
     <div class="sw"><div><p><b>Vibration</b></p><p class="note" id="vibeNote"></p></div><button id="swVibe" class="tog" role="switch" aria-checked="true" aria-label="Vibration">ON</button></div>
     <div class="sw"><div style="flex:1"><p><b>Interface</b></p><p class="note" id="uiNote"></p><div class="uis" id="uiPick" role="radiogroup" aria-label="Interface style"></div></div></div>
     <div class="sw"><div><p><b>Graphics</b></p><p class="note" id="gfxNote"></p></div><button id="swGfx" class="tog wide" aria-label="Graphics">AUTO</button></div>
@@ -965,7 +969,7 @@ body:has(.card:not([hidden])) #storm{visibility:hidden}
   <div id="hTop"><p class="k" id="hKick">The ship</p><h2 class="ti" id="hName">Kestrel</h2><div id="hStats"></div></div>
   <div id="hCallouts"></div>
   <section id="hPanel" class="panel" aria-label="Ship systems">
-    <div class="ph"><div class="htabs" role="tablist"><button id="tMods" role="tab" aria-selected="true">Modules</button><button id="tSys" role="tab" aria-selected="false">Systems<i id="tSysDot" hidden></i></button></div><button id="hClose" class="close" aria-label="Close the ship">×</button></div>
+    <div class="ph"><div class="htabs" role="tablist"><button id="tMods" role="tab" aria-selected="true">Modules</button><button id="tSys" role="tab" aria-selected="false">Systems<i id="tSysDot" hidden></i></button><button id="tPaint" role="tab" aria-selected="false">Paint</button></div><button id="hClose" class="close" aria-label="Close the ship">×</button></div>
     <div id="hRes" role="group" aria-label="On board"></div>
     <div id="hMods" role="tabpanel" aria-labelledby="tMods">
       <div class="mhead"><span id="mTot"></span><span class="amt" role="group" aria-label="How many to buy"><button data-a="1" aria-pressed="true">×1</button><button data-a="10" aria-pressed="false">×10</button><button data-a="max" aria-pressed="false">MAX</button></span></div>
@@ -974,6 +978,10 @@ body:has(.card:not([hidden])) #storm{visibility:hidden}
     <div id="hSysW" role="tabpanel" aria-labelledby="tSys" hidden>
       <div id="hList"></div>
       <div id="hBody" class="detail"></div>
+    </div>
+    <div id="hPaint" role="tabpanel" aria-labelledby="tPaint" hidden>
+      <div id="pList" class="paints" role="group" aria-label="Paint"></div>
+      <p class="note">Any paint on any level. The pods keep their carbon or gold skins.</p>
     </div>
   </section>
 </div>

@@ -8,7 +8,7 @@ import * as F from './fg.js';
 import { create3D, MODELS } from './w3d.js';
 // the Lark: its hull, the parts that change with each system's level, the modules in its sockets, the cockpit and the pilot
 import { STAGES, stageOf } from './ships.js';
-import './ships2.js';
+import { LIVERIES } from './ships2.js';
 import './parts2.js';
 import './crew.js';
 import './cabin.js';
@@ -235,7 +235,7 @@ function applyUI() {
   if (MAP && !$('sheetMap').hidden) mapBuild();
 }
 // the hangar ship as a wireframe in the dark interfaces (does nothing when nothing changed but the colour)
-function wireShip() { const u = UI_STYLE[uiName()]; if (G && G.wire) G.wire(!!(hang.open && u.wire), u.wire && u.wire[0], u.wire && u.wire[1]); }
+function wireShip() { const u = UI_STYLE[uiName()]; if (G && G.wire) G.wire(!!(hang.open && u.wire && hang.tab !== 'paint'), u.wire && u.wire[0], u.wire && u.wire[1]); }
 F.initFG(fgc);
 let W = 1, H = 1, DPR = 1, Q = 1, qMax = 2, t = 0;
 let ship = null; // the 3D ship's measurements: harpoon tips, engines, labelled points, bounding box (metres)
@@ -687,7 +687,7 @@ function spawnRock(reg, forced) {
     seed: 1 + Math.floor(rnd() * 1e6), state: 'free', spec, photo, dist: photo ? Math.round(30 + rnd() * 370) : 0, age: 0,
     heavy: !spec && type !== 'rubble' && type !== 'debris' && d >= heavyD(type)
   });
-  if (photo && !S.hints.photo) { S.hints.photo = 1; hint('Something rare, too big to reel in: tap it, and a harpoon cuts a core sample as it passes.', 6000); }
+  if (photo && !S.hints.photo) { S.hints.photo = 1; hint('Something rare, too big to pull in: tap it, and the beam lifts a sample off its surface as it passes.', 6000); }
 }
 const started3D = () => S.started && !!ship;
 function addRock(o) {
@@ -815,6 +815,22 @@ function renderStorm() {
 // ---------- the ship ----------
 let tipI = 0;
 const bobY = () => Math.sin(t * 0.6) * 0.12;
+function beamList(fade) {
+  const out = [], st = ship.beam ? ship.beam.st : 0, col = ship.beam ? ship.beam.col : 0x4fb8ff;
+  // a little wider when the camera is far back, so it still reads at the default distance
+  const w = (0.07 + 0.006 * st) * clamp(vlen(CV.pos) / 14, 1, 6);
+  for (const q of tethers) {
+    const A = tipW(q.tip); let B, rock = null, k = q.auto ? 0.65 : 1;
+    if (q.phase === 'shoot' && q.auto) B = q.hp;
+    else if (q.phase === 'shoot' || q.phase === 'miss') { B = vadd(A, vsc(q.u, Math.max(0, q.len))); if (q.phase === 'miss') k *= 0.55; }
+    else if (q.rock) {
+      const r = q.rock.rad * (q.rock.scale || 1), d = vsub(q.rock.p, A), l = vlen(d) || 1;
+      B = vadd(A, vsc(d, Math.max(0, l - r * 0.85) / l)); rock = { p: q.rock.p, r };
+    } else continue;
+    out.push({ a: A, b: B, col, w, k: k * fade, rock });
+  }
+  return out;
+}
 const tipW = i => { const p = ship.tips[i % ship.tips.length]; return [p[0], p[1] + bobY(), p[2]]; };
 const nextTip = () => tipI++ % ship.tips.length;
 const tetherPt = i => { const s = proj(tipW(i)); return [s[0], s[1]]; };
@@ -842,7 +858,7 @@ function shipRect(v = CV, withMods) {
 const SHIP_ID = 'lark';
 function shipModel() {
   const q = k => STAGES[k][stageOf(k, S.lv[k] || 1)][0];
-  return SHIP_ID + '@e' + q('eng') + 't' + q('tank') + 's' + q('shield') + 'g' + q('grab');
+  return SHIP_ID + '@e' + q('eng') + 't' + q('tank') + 's' + q('shield') + 'g' + q('grab') + (S.paint && LIVERIES[S.paint] ? '/L=' + S.paint : '');
 }
 function applyShip(force) {
   if (!G) return;
@@ -952,7 +968,7 @@ function attach(q, o) {
   else puff(o.x, o.y, 9, F.CREAM, 60);
   q.rock = o; o.state = 'reel'; q.phase = 'reel'; q.k = 0; q.p0 = o.p.slice(); q.v0 = o.v.slice(); q.ten = 0;
   q.heavy = !!o.heavy; q.dur = q.heavy ? clamp(0.8 + o.mass / 150, 1.6, 4) : 0.8;
-  if (q.heavy && !q.auto && !S.hints.heavy) { S.hints.heavy = 1; hint('Heavy rock: tap it to pull it in faster. Not too fast, or the tether snaps.', 6000); }
+  if (q.heavy && !q.auto && !S.hints.heavy) { S.hints.heavy = 1; hint('Heavy rock: tap it to pull it in faster. Not too fast, or the beam loses its hold.', 6000); }
   play('shoot', true);
 }
 // a rubble pile is loose rocks held by weak gravity, like Bennu and Ryugu: the harpoon scatters it.
@@ -983,7 +999,7 @@ function pull(q) {
     q.phase = 'miss'; q.len = l; q.u = vsc(d, 1 / l);
     o.state = 'free'; o.v = q.v0.slice(); q.rock = null;
     fx.shake = 0.6; play('alarm', true); buzz([60, 30, 60]);
-    floatText(null, ['Tether snapped'], o.x + 10, o.y - 30, false);
+    floatText(null, ['Beam lost hold'], o.x + 10, o.y - 30, false);
   }
 }
 // a big rare object cannot be reeled in: the harpoon bites into it and comes back with a core, as the Philae
@@ -1105,7 +1121,7 @@ function rockAt(x, y, tol = 90) {
 }
 const busy = () => tethers.filter(q => !q.auto && q.phase !== 'miss').length >= cables();
 function aimAt(o, x, y) {
-  if (busy()) { floatText(null, ['Tethers busy'], x, y - 20, true); return; }
+  if (busy()) { floatText(null, ['Beams busy'], x, y - 20, true); return; }
   const dist = vlen(vsub(o.p, tipW(tipI)));
   if (!o.haz && dist > range()) { floatText(null, ['Out of reach · ' + Math.round(dist) + ' m'], x, y - 20, true); return; }
   fireAt(o);
@@ -1127,7 +1143,7 @@ function onTap(x, y) {
   // a double tap on empty space brings the camera home
   if (t - lastTap.t < 0.35 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) { recentre(); lastTap.t = -9; return; } // zoom back
   lastTap = { t, x, y };
-  if (busy()) { floatText(null, ['Tethers busy'], x, y - 20, true); return; }
+  if (busy()) { floatText(null, ['Beams busy'], x, y - 20, true); return; }
   fireRay(x, y);
 }
 // Space: the nearest rock within reach, the one the harpoon would meet soonest
@@ -1290,7 +1306,7 @@ function spawnHazard() {
   addRock({ type, d, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * ROCKS[type].d, rad: d / 2, scale: 0.05, p: vadd(T, vsc(u, dist)), v: vsc(u, -dist / HAZ_T),
     vr: (rnd() - 0.5) * 1.8, x: W * 2, y: 0, z: -1, r: 0, seed: 1 + Math.floor(rnd() * 1e6), state: 'free', age: 0, haz: { t0: t } });
   play('alarm'); toast('Collision course · tap the stone', true);
-  if (!S.hints.haz) { S.hints.haz = 1; hint('A stone is heading straight for the ship. Tap it: a harpoon knocks it off course.', 7000); }
+  if (!S.hints.haz) { S.hints.haz = 1; hint('A stone is heading straight for the ship. Tap it: the beam pushes it off course.', 7000); }
 }
 // knock it off its path, sideways as you see it
 function nudge(o, k) {
@@ -1607,7 +1623,7 @@ function depart(to, kind) {
   if (!storm.phase) storm.next = Math.min(storm.next, 12 + rnd() * 13);
   closeSheets(); closeHangar(true);
   play('depart'); fx.shake = 1;
-  if (!S.hints.tap) hint('Tap an asteroid: the harpoon aims ahead of it. Drag to look around the ship.');
+  if (!S.hints.tap) hint('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.');
   else if (op.now > op.was) hint('Outpost left behind. Legacy ' + op.now + '%: every module now makes ' + op.now + '% more.', 6000);
   save(); updateHUD(true);
 }
@@ -2237,6 +2253,7 @@ function render() {
       // too close to the lens: out of the way
       o.mesh.visible = o.z > o.rad * 1.2 + 0.5;
     }
+    if (G.setBeams) G.setBeams(mapOpen || hz >= 0.6 ? [] : beamList(1 - hz), t);
     if (mapOpen) MAP.frame(); else { wireShip(); G.render({ rocks: hz < 0.6, t }); }
   }
   // ----- marks over them, in CSS pixels -----
@@ -2258,7 +2275,6 @@ function render() {
         const s2 = proj(vsub(o.p, vsc(o.v, 0.3))), dx = s2[0] - o.x, dy = s2[1] - o.y, l = Math.hypot(dx, dy);
         if (l > 1) F.streak(o.x, o.y, dx / l, dy / l, Math.max(l * 1.6, o.r * 4), o.r * 0.42, 0.2 * rockA);
       }
-      if (o.state === 'reel') F.drawRing(o.x, o.y, o.r, 1 - o.scale);
     }
     // the nearest rocks within reach get faint corner marks and their distance
     if (!hudOff && S.started) {
@@ -2308,7 +2324,6 @@ function render() {
       let tp = proj(A); const NEAR = ck.p > 0 ? 1 : 0.3;
       if (!(tp[2] > NEAR)) { const za = tp[2], zb = end[2], k = (NEAR - za) / ((zb - za) || 1e-6); tp = proj(vadd(A, vsc(vsub(Bw, A), Math.min(1, Math.max(0, k))))); }
       if (!(tp[0] === tp[0])) continue;
-      F.drawTether(tp[0], tp[1], end[0], end[1], q.auto, sag);
       if (q.coreRock) F.sparkle(end[0], end[1], 7 * uiScale(), F.OCHRE);
     }
   } else if (ship && hz >= 1) {
@@ -2779,7 +2794,7 @@ function layoutHangar() {
   hang.dist = dist;
   const v = viewAt(hAz() + hang.daz, hEl() + hang.del, dist * hang.dk, hang.pc[0], hang.pc[1]), rect = shipRect(v, hang.tab === 'mods');
   const slots = G && G.modSlots ? G.modSlots() : {};
-  const anchors = hang.tab === 'sys' ? SYSTEMS.map(k => [k, ptW(k)]) : Object.keys(slots).map(id => [id, [slots[id][0], slots[id][1] + bobY(), slots[id][2]]]);
+  const anchors = hang.tab === 'paint' ? [] : hang.tab === 'sys' ? SYSTEMS.map(k => [k, ptW(k)]) : Object.keys(slots).map(id => [id, [slots[id][0], slots[id][1] + bobY(), slots[id][2]]]);
   const items = anchors.map(([k, w]) => { const s = project(v, w); return { k, x: s[0], y: s[1] }; });
   hang.items = items;
   hang.box = rect;
@@ -2798,7 +2813,7 @@ function specOf(k, lv) {
     case 'eng': return `Specific impulse ${nf(c.isp, 0)} s` + (c.kind === 'sep' ? ' · needs sunlight, so only inside 3 AU' : c.kind === 'nep' ? ' · works anywhere' : '');
     case 'tank': return `${c.cap} t of propellant · ice refinery ×${nf(c.ref, 2)}`;
     case 'shield': return `${c.gcm} g/cm² of shielding`;
-    case 'grab': return `${c.cables} ${c.cables > 1 ? 'tethers' : 'tether'} · ${Math.round(c.eff * 100)}% recovered` + (c.auto ? ` · automatic, every ${nf(c.auto, 1)} s` : '');
+    case 'grab': return `${c.cables} ${c.cables > 1 ? 'beams' : 'beam'} · ${Math.round(c.eff * 100)}% recovered` + (c.auto ? ` · automatic, every ${nf(c.auto, 1)} s` : '');
   }
   return '';
 }
@@ -2823,6 +2838,18 @@ function selectMod(id) { hang.msel = id; hang.info.add(id); sfx.tap(); renderHan
 function setTab(k) { if (hang.tab === k) return; hang.tab = k; hang.daz = 0; hang.del = 0; $('hCallouts')._h = null; renderHangar(true); if (hang.open) layoutHangar(); }
 $('tMods').onclick = () => { setTab('mods'); sfx.tap(); };
 $('tSys').onclick = () => { setTab('sys'); sfx.tap(); };
+$('tPaint').onclick = () => { setTab('paint'); sfx.tap(); };
+// the paint: any livery on any level, kept from one mission to the next
+const hexc = c => '#' + c.toString(16).padStart(6, '0');
+function renderPaint() {
+  const cur = S.paint && LIVERIES[S.paint] ? S.paint : 'ash';
+  setHTML($('pList'), Object.entries(LIVERIES).map(([id, L]) => `<button class="pnt" data-id="${id}" aria-pressed="${id === cur}"><i style="background:linear-gradient(90deg,${hexc(L.hull)} 0 52%,${hexc(L.accent)} 52% 74%,${hexc(L.belly)} 74%)"></i>${esc(L.name)}</button>`).join(''));
+}
+$('pList').onclick = e => {
+  const b = e.target.closest('.pnt'); if (!b) return;
+  const id = b.dataset.id; if ((S.paint || 'ash') === id) return;
+  S.paint = id; sfx.tap(); applyShip(true); save(); renderPaint();
+};
 document.querySelectorAll('.amt button').forEach(b => b.onclick = () => { hang.amt = b.dataset.a === 'max' ? 'max' : +b.dataset.a; sfx.tap(); renderHangar(true); });
 // buying from the list: one handler for all rows, and the list is not redrawn while a finger is on it
 $('mList').addEventListener('pointerdown', () => { hang.hold = true; });
@@ -2847,7 +2874,7 @@ function sysNums(k, lv) {
   if (k === 'eng') rows.push(['Isp', nf(a.isp, 0) + ' s', nf(b.isp, 0) + ' s']);
   if (k === 'tank') rows.push(['Propellant', a.cap + ' t', b.cap + ' t'], ['Ice refinery', '×' + nf(a.ref, 2), '×' + nf(b.ref, 2)]);
   if (k === 'shield') rows.push(['Shielding', nf(a.gcm, 1) + ' g/cm²', nf(b.gcm, 1) + ' g/cm²']);
-  if (k === 'grab') rows.push(['Tethers', a.cables, b.cables], ['Recovered', Math.round(a.eff * 100) + '%', Math.round(b.eff * 100) + '%'], ['Automatic', auto(a), auto(b)]);
+  if (k === 'grab') rows.push(['Beams', a.cables, b.cables], ['Recovered', Math.round(a.eff * 100) + '%', Math.round(b.eff * 100) + '%'], ['Automatic', auto(a), auto(b)]);
   if (k !== 'grab' && UPG[k].lv[lv]) {
     rows.push(['Δv', nf(deltaVMax(S, UPG), 1) + ' km/s', nf(deltaVMax(up, UPG), 1) + ' km/s']);
     const to = nextDest();
@@ -2866,15 +2893,15 @@ function renderHangar(full) {
     .map(([k, l, v]) => `<span class="hr ${k}" title="${l}">${gly(k)}<span><i>${l}</i><b>${v}</b></span></span>`).join(''));
   $('hName').textContent = S.ship; $('hKick').textContent = MODELS[SHIP_ID].name + ' · ' + MODELS[SHIP_ID].kind;
   const tab = hang.tab;
-  $('tMods').setAttribute('aria-selected', tab === 'mods'); $('tSys').setAttribute('aria-selected', tab === 'sys');
-  $('hMods').hidden = tab !== 'mods'; $('hSysW').hidden = tab !== 'sys';
+  $('tMods').setAttribute('aria-selected', tab === 'mods'); $('tSys').setAttribute('aria-selected', tab === 'sys'); $('tPaint').setAttribute('aria-selected', tab === 'paint');
+  $('hMods').hidden = tab !== 'mods'; $('hSysW').hidden = tab !== 'sys'; $('hPaint').hidden = tab !== 'paint';
   $('tSysDot').hidden = !anyUpgrade() || tab === 'sys';
-  const tags = tab === 'sys'
+  const tags = tab === 'paint' ? [] : tab === 'sys'
     ? SYSTEMS.map(k => ({ k, h: gly(k) + UPG[k].short + ' ' + S.lv[k], on: k === hang.sel, up: canBuy(k), l: UPG[k].name + ', level ' + S.lv[k] + (canBuy(k) ? ', upgrade available' : '') }))
     : MODULES.filter(m => modN(m.id)).map(m => ({ k: m.id, h: gly(m.id) + '×' + modN(m.id), on: m.id === hang.msel, up: false, l: m.name + ' × ' + modN(m.id) }));
   const ch = setHTML($('hCallouts'), tags.map(q => `<button class="tag${q.on ? ' on' : ''}${q.up ? ' up' : ''}" data-k="${q.k}" aria-label="${esc(q.l)}">${q.h}</button>`).join(''));
   if (ch) { $('hCallouts').querySelectorAll('.tag').forEach(b => b.onclick = () => tab === 'sys' ? selectSys(b.dataset.k) : selectMod(b.dataset.k)); if (hang.open) layoutHangar(); }
-  if (tab === 'mods') renderMods(); else renderSys();
+  if (tab === 'mods') renderMods(); else if (tab === 'paint') renderPaint(); else renderSys();
 }
 function renderMods() {
   const amt = hang.amt, mult = legMult() * bon.metal;
@@ -3023,7 +3050,7 @@ function askDepart(go) {
 }
 // A new mission from Earth orbit: choose age and name again; settings and the catalogue stay
 function newMission() {
-  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, halo: S.halo, ui: S.ui, radio: S.radio, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
+  const keep = { sound: S.sound, music: S.music, vibe: S.vibe, tunnel: S.tunnel, halo: S.halo, ui: S.ui, radio: S.radio, paint: S.paint, age: S.age, ship: S.ship, model: S.model, mission: (S.mission || 1) + 1, playedAll: S.playedAll || 0,
     hints: { ship: S.hints.ship, tap: S.hints.tap, peek: S.hints.peek, heavy: S.hints.heavy, photo: S.hints.photo, rare1: S.hints.rare1, planet: S.hints.planet },
     // the catalogue is kept from one mission to the next
     spec: S.spec, tc: S.tc, th: S.th, seen: S.seen };
@@ -3146,7 +3173,7 @@ function showRare(p, how, val, haul) {
   $('rTier').textContent = TIERS[p.tier].name; $('rTier').className = 'tier ' + p.tier;
   $('rOdds').textContent = oddsTxt(p.tier);
   $('rFact').textContent = p.fact;
-  $('rData').innerHTML = [['Family', FAMILIES[p.fam][0] + ' ' + famCount(p.fam) + '/10'], ['Collected by', how === 'P' ? 'Core sample' : 'Harpoon'],
+  $('rData').innerHTML = [['Family', FAMILIES[p.fam][0] + ' ' + famCount(p.fam) + '/10'], ['Collected by', how === 'P' ? 'Surface sample' : 'Capture beam'],
     how === 'P' ? ['Core', nf(val, 1) + ' kg'] : ['Mass', fT(val)]].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') +
     (haul ? `<div class="haul"><span>Haul</span>${haulLines(haul).map(l => `<b>${esc(l)}</b>`).join('')}</div>` : '');
   $('rare').hidden = false; $('rare').scrollTop = 0;
@@ -3219,7 +3246,7 @@ function renderCat() {
     } else {
       grid = '<div class="sgrid">' + SPECIMENS.filter(p => p.fam === cat.fam).map(p => {
         const got = !!S.spec[p.n];
-        return `<button class="spec${cat.n === p.n ? ' on' : ''}" data-n="${p.n}"><span class="no">No. ${NNN(p.n)}</span><canvas></canvas><span class="sn">${got ? esc(p.name) : '? ? ?'}</span><span class="tier ${p.tier}">${TIERS[p.tier].name}</span><span class="hw">${p.how === 'P' ? 'Core sample' : 'Harpoon'}</span></button>`;
+        return `<button class="spec${cat.n === p.n ? ' on' : ''}" data-n="${p.n}"><span class="no">No. ${NNN(p.n)}</span><canvas></canvas><span class="sn">${got ? esc(p.name) : '? ? ?'}</span><span class="tier ${p.tier}">${TIERS[p.tier].name}</span><span class="hw">${p.how === 'P' ? 'Surface sample' : 'Capture beam'}</span></button>`;
       }).join('') + '</div>';
     }
     body.innerHTML = `<div class="rwrap">${fams}${grid}</div>`;
@@ -3236,7 +3263,7 @@ function renderCat() {
     det.innerHTML = `<button class="close x" aria-label="Close">×</button><canvas class="big"></canvas><p class="k">No. ${NNN(p.n)} · ${esc(FAMILIES[p.fam][0])}</p><h3 class="pt">${got ? esc(p.name) : '? ? ?'}</h3>
       <p style="margin:10px 0 0"><span class="tier ${p.tier}">${TIERS[p.tier].name}</span><span class="odds">${oddsTxt(p.tier)}</span></p>
       <p class="fact">${got ? esc(p.fact) : 'Not found yet. ' + esc(FAMILIES[p.fam][1]) + '.'}</p>
-      <div class="rows"><div><span>Where</span><b>${p.reg.map(r => esc(REG_NAMES[r])).join(' · ')}</b></div><div><span>Collected by</span><b>${p.how === 'P' ? 'Core sample' : 'Harpoon'}</b></div>
+      <div class="rows"><div><span>Where</span><b>${p.reg.map(r => esc(REG_NAMES[r])).join(' · ')}</b></div><div><span>Collected by</span><b>${p.how === 'P' ? 'Surface sample' : 'Capture beam'}</b></div>
       <div><span>You have</span><b>${got ? nf(got.c, 0) + ' · first on day ' + nf(got.d, 0) : '—'}</b></div></div>
       <div class="bonus${fc === 10 ? ' done' : ''}"><p class="k">Set bonus · all 10 ${esc(FAMILIES[p.fam][0].toLowerCase())} · ${fc}/10</p><b>${esc(BONUS[p.fam])}${fc === 10 ? ' · active' : ''}</b></div>`;
     paintSpec(det.querySelector('canvas'), p, !!got, 58);
@@ -3594,7 +3621,7 @@ if (location.search.includes('debug')) window.__si = {
   mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
   hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),
   rareCard: i => showRare(SPECIMENS[i], 'H', 1400, { metal: 320, ice: 110, rare: 0.4 }), askRestart: () => askRestart(),
-  comet: () => { spawnComet(); return comet; }, catchComet, cometObj: () => comet, setMetal: v => { S.res.metal = v; updateHUD(true); }, offline, openHangar, setTab: k => setTab(k) };
+  comet: () => { spawnComet(); return comet; }, catchComet, cometObj: () => comet, setMetal: v => { S.res.metal = v; updateHUD(true); }, offline, openHangar, setTab: k => setTab(k), applyShip, beamList: () => beamList(1), lv: o => { Object.assign(S.lv, o); applyShip(true); updateHUD(true); } };
 // ----- buttons -----
 const toggleSheet = (id, render) => { const o = $(id).hidden; closeSheets(); closeHangar(); if (o) { $(id).hidden = false; render && render(); hint(''); } sfx.tap(); };
 $('bMap').onclick = () => toggleSheet('sheetMap', () => renderMap(true));
@@ -3914,7 +3941,7 @@ function go(launch) {
   setTimeout(() => ($('intro').hidden = true), 900);
   if (!S.msg.sent.m0) queueFor('start', 1);
   if (S.loc === 'terra' && !S.trip && S.visited.length === 1) hint('Open the map and set off for the Moon.');
-  else if (S.trip && !S.hints.tap) hint('Tap an asteroid: the harpoon aims ahead of it. Drag to look around the ship.');
+  else if (S.trip && !S.hints.tap) hint('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.');
   if (launch) play('depart', true);
   updateHUD(true); save();
 }

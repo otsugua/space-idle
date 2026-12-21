@@ -532,7 +532,7 @@ function noise(dur, vol, freq) {
 }
 
 export const sfx = {
-  shoot: () => { blip(1400, 0.12, 'sine', 0.05, 0.5); noise(0.08, 0.05, 3000); },
+  shoot: () => { blip(330, 0.3, 'sawtooth', 0.018, 2.4); blip(660, 0.26, 'sine', 0.035, 1.8); noise(0.12, 0.015, 5000); },
   grab: () => { blip(660, 0.5, 'sine', 0.07, 1); blip(990, 0.7, 'sine', 0.035, 1); noise(0.2, 0.05, 700); },
   upgrade: () => { [523, 659, 784].forEach((f, i) => setTimeout(() => blip(f, 0.9, 'sine', 0.05), i * 90)); },
   depart: () => { noise(2.2, 0.12, 120); blip(110, 2, 'triangle', 0.06, 0.7); },

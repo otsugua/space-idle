@@ -24,7 +24,13 @@ export const LIVERIES = {
   racer: { name: 'Racer', hull: 0xa3241c, top: 0xa9271e, belly: 0x2a2523, accent: 0xe3d7bf, trim: 0x1d1918, alt: 0x8a1e17, r: 0.36, m: 0.12 },
   chrome: { name: 'Chrome', hull: 0xd3d6da, top: 0xd8dbdf, belly: 0xb2b5ba, accent: 0xb3261e, trim: 0x2b2b2d, alt: 0xc3c6ca, r: 0.24, m: 0.72 },
   night: { name: 'Night', hull: 0x2e3134, top: 0x33363a, belly: 0x1c1d1f, accent: 0x2ab3ad, trim: 0x121314, alt: 0x3b3f43, r: 0.46, m: 0.18 },
-  prospector: { name: 'Prospector', hull: 0xcf9f2a, top: 0xd6a62e, belly: 0x2a2724, accent: 0x1d1b19, trim: 0x1d1b19, alt: 0xb88c22, r: 0.55, m: 0.06 }
+  prospector: { name: 'Prospector', hull: 0xcf9f2a, top: 0xd6a62e, belly: 0x2a2724, accent: 0x1d1b19, trim: 0x1d1b19, alt: 0xb88c22, r: 0.55, m: 0.06 },
+  arctic: { name: 'Arctic', hull: 0xe4e6e8, top: 0xeceef0, belly: 0x2c3b52, accent: 0x2f7fd6, trim: 0x22303f, alt: 0xd3d7dc, r: 0.45, m: 0.05 },
+  olive: { name: 'Olive', hull: 0x6c6f4c, top: 0x747752, belly: 0x2e2f26, accent: 0xe0c34a, trim: 0x23241d, alt: 0x5d6042, r: 0.7, m: 0.04 },
+  ember: { name: 'Ember', hull: 0x2b2726, top: 0x312c2a, belly: 0x171514, accent: 0xff6a1f, trim: 0x121110, alt: 0x3a3330, r: 0.5, m: 0.25 },
+  lagoon: { name: 'Lagoon', hull: 0xdfe3df, top: 0xe6e9e5, belly: 0x1f5b5c, accent: 0x18a39b, trim: 0x173c3e, alt: 0xb9d6d2, r: 0.42, m: 0.06 },
+  graphite: { name: 'Graphite', hull: 0x45474b, top: 0x4b4d52, belly: 0x26272a, accent: 0xd9b25a, trim: 0x1b1c1e, alt: 0x55585d, r: 0.3, m: 0.55 },
+  coral: { name: 'Coral', hull: 0xe9e1d6, top: 0xefe8de, belly: 0x5a3a3a, accent: 0xff6f61, trim: 0x3b2a2a, alt: 0xf2b8a8, r: 0.5, m: 0.05 }
 };
 export function painter(L) {
   const cache = {};
@@ -211,7 +217,7 @@ function bubble(B, list) {
 }
 // =====================================================================================================
 // LARK · a sculpted courier. A teardrop fuselage with a bubble canopy, two engine pods on swept pylons and a radiator fin.
-function lark(g, nm, no, L) {
+function lark(g, nm, no, L, o = {}) {
   const P = painter(L);
   const fus = body([
     { x: -3.75, w: 0.5, t: 0.46, b: 0.4, y: 0.05, n: 2.6, nb: 3 }, { x: -3.25, w: 0.82, t: 0.7, b: 0.58, y: 0.05, n: 2.8, nb: 3.2 },
@@ -236,24 +242,35 @@ function lark(g, nm, no, L) {
   for (const uu of CAB ? [cp.u(1.72)] : [cp.u(2.2), cp.u(3.0)]) patch(cp, g, uu - 0.045, uu + 0.045, -0.15, Math.PI + 0.15, P('trim'), { off: 0.012, res: 0.05 });
   if (!CAB) patch(cp, g, 0, cp.n - 1, Math.PI / 2 - 0.05, Math.PI / 2 + 0.05, P('trim'), { off: 0.012, res: 0.05 });
   for (const s of [0, Math.PI]) patch(cp, g, 0.2, cp.n - 1.2, s - 0.07, s + 0.07, P('hull'), { off: 0.01, res: 0.05 });
-  // two engine pods on swept pylons
-  const pod = body([{ x: -4.15, w: 0.4 }, { x: -3.85, w: 0.54 }, { x: -3.0, w: 0.6 }, { x: -1.7, w: 0.58 }, { x: -1.05, w: 0.46 }, ...cap({ x: -1.05, w: 0.46 }, 0.55, 5)]);
-  const pu = pod.u, prow = [0, pu(-3.9), pu(-3.0), pu(-2.0), pu(-1.05), pod.n - 1];
+  // two side pods on swept pylons. They hold the propellant, so they grow with the tanks: longer, fatter, and
+  // in a new skin at each stage (paint, then carbon-fibre overwrap, then gold insulation round a cold depot)
+  const tl = o.tank || 1, tst = stageOf('tank', tl), f = (tl - 1) / 19, kR = 1 + 0.3 * f;
+  const xb = -4.15 - 0.3 * f, xf = -1.05 + 0.5 * f, mx = x => xb + (x + 4.15) / 3.1 * (xf - xb);
+  const pod = body([{ x: xb, w: 0.4 * kR }, { x: mx(-3.85), w: 0.54 * kR }, { x: mx(-3.0), w: 0.6 * kR }, { x: mx(-1.7), w: 0.58 * kR }, { x: xf, w: 0.46 * kR }, ...cap({ x: xf, w: 0.46 * kR }, 0.55 * kR, 5)]);
+  const pu = pod.u, prow = [0, pu(mx(-3.9)), pu(mx(-3.0)), pu(mx(-2.0)), pu(xf), pod.n - 1];
+  const carbon = sm(0x232427, { r: 0.3, m: 0.4, bump: 0.12 }), mli = sm(0xc2963a, { r: 0.3, m: 0.9, bump: 0.55 }), dome = sm(0xdedbd3, { r: 0.55, m: 0.04 });
+  const podPaint = (r, n, id) => {
+    if (r === 4) return P('accent'); if (r === 0) return P('trim');
+    if (tst >= 4) return r === 5 ? dome : mli;                     // the depot: tanks wrapped in gold foil, white domes
+    if (tst >= 1 && (r === 2 || r === 3)) return carbon;          // composite tanks: a wound carbon-fibre middle
+    return P(n.y < -0.5 ? 'belly' : 'hull', jit(id + 40));
+  };
+  const wet = tst >= 3, pt = wet ? 0.27 : 0.13;                   // from the modular stage the pylons are tanks too
   for (const s of [1, -1]) {
     const pg = sub(g, 0, -0.18, s * 2.45);
-    skin(pod, pg, { rows: prow, cols: evenCols(6, TAU / 12), paint: (r, c, p, n, id) => r === 4 ? P('accent') : r === 0 ? P('trim') : P(n.y < -0.5 ? 'belly' : 'hull', jit(id + 40)) });
-    const pyl = body([{ x: 0.9, w: 0.95, t: 0.13, b: 0.13, n: 2.4 }, { x: 1.7, w: 0.78, t: 0.1, b: 0.1, z: 0.25 * s, n: 2.4 }, { x: 2.3, w: 0.66, t: 0.085, b: 0.085, z: 0.4 * s, n: 2.4 }]);
+    skin(pod, pg, { rows: prow, cols: evenCols(6, TAU / 12), paint: (r, c, p, n, id) => podPaint(r, n, id) });
+    if (tst >= 1 && tst < 4) for (const x of [mx(-3.0) + 0.05, (mx(-3.0) + mx(-1.7)) / 2, mx(-1.7) - 0.05]) { const ring = mesh(torus(0.6 * kR + 0.012, 0.022, 6, 32), sm(0xc49a3c, { r: 0.3, m: 0.9 }), x, 0, 0, pg); ring.rotation.y = Math.PI / 2; }
+    const pyl = body([{ x: 0.9, w: 0.95, t: pt, b: pt, n: 2.4 }, { x: 1.7, w: 0.78, t: pt * 0.8, b: pt * 0.8, z: 0.25 * s, n: 2.4 }, { x: 2.3, w: 0.66, t: pt * 0.66, b: pt * 0.66, z: 0.4 * s, n: 2.4 }]);
     const pg2 = sub(g, -2.1, -0.12, 0, 0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
-    skin(pyl, pg2, { rows: [0, pyl.u(1.45), pyl.n - 1], cols: [0, Math.PI, TAU], paint: (r, c, p, n, id) => P(n.y < 0 ? 'belly' : 'hull', jit(id + 70)) });
-
-    rcs(g, -2.0, 0.44, s * 2.45, [0, 1, 0]);
+    skin(pyl, pg2, { rows: [0, pyl.u(1.45), pyl.n - 1], cols: [0, Math.PI, TAU], paint: (r, c, p, n, id) => wet && r === 0 ? carbon : P(n.y < 0 ? 'belly' : 'hull', jit(id + 70)) });
+    rcs(g, mx(-2.0), -0.18 + 0.6 * kR + 0.02, s * 2.45, [0, 1, 0]);
   }
   // a dorsal radiator fin, swept back
   const fin = body([{ x: 0.5, w: 0.09, t: 1.15, b: 1.05, n: 2.2 }, { x: 1.3, w: 0.07, t: 0.82, b: 0.72, y: 0.35, n: 2.2 }, { x: 1.95, w: 0.05, t: 0.5, b: 0.42, y: 0.78, n: 2.2 }, { x: 2.15, w: 0.035, t: 0.3, b: 0.25, y: 0.92, n: 2.2 }]);
   const fg = sub(g, -2.15, 0, 0, 0, 0, Math.PI / 2);
   skin(fin, fg, { rows: [0, fin.u(1.0), fin.u(1.55), fin.n - 1], cols: [-1.3, 1.3, Math.PI - 1.3, Math.PI + 1.3, TAU - 1.3], paint: (r, c, p, n, id) => (c === 1 || c === 3) ? P('trim') : r === 2 ? P('accent') : P('alt', jit(id + 90)) });
   const navs = [];
-  for (const s of [-1, 1]) navs.push([s > 0 ? 0x3dff7a : 0xff3a2a, lamp(g, V(-1.25, -0.18, s * (2.45 + 0.5)), V(0.25, 0, s).normalize(), s > 0 ? 0x4dff7a : 0xff4a3a), 0.9]);
+  for (const s of [-1, 1]) navs.push([s > 0 ? 0x3dff7a : 0xff3a2a, lamp(g, V(xf - 0.2, -0.18, s * (2.45 + 0.5 * kR)), V(0.25, 0, s).normalize(), s > 0 ? 0x4dff7a : 0xff4a3a), 0.9]);
   navs.push([0xffffff, lamp(g, V(-3.08, 2.13, 0), V(-0.3, 1, 0).normalize(), 0xfff2d8, 0.04), 0.8]);
   for (const s of [-1, 1]) { const uu = fus.u(3.25), th = 1.5 * Math.PI + s * 0.5; navs.push([0xfff0d0, lamp(g, fus.P(uu, th), fus.N(uu, th), 0xfff4e0, 0.05), 1.2]); }
   // a belly keel with the sensor blister, nose thrusters, a hatch
@@ -264,9 +281,10 @@ function lark(g, nm, no, L) {
   for (const th of [0.32, Math.PI - 0.32]) letter(fus, g, nm, 1.7, 0.3, 0.7, th, '#efe6d2');
   for (const s of [1, -1]) { const pg = g.children.find(c => c.isGroup && Math.abs(c.position.z - s * 2.45) < 1e-3); letter(pod, pg, no, 0.55, 0.42, -2.45, s > 0 ? 0.25 : Math.PI - 0.25, '#efe6d2', '800 120px "Saira Condensed", Jost, sans-serif'); }
   const H = Math.PI;
-  return { aft: [-3.75, 0.05, 0], aftR: 0.48, mounts: [[-4.15, -0.18, 2.45, 0.4], [-4.15, -0.18, -2.45, 0.4]], pods: [1, -1].map(s => ({ xm: -2.5, y: -0.18, z: s * 2.45, r: 0.6 })),
+  return { aft: [-3.75, 0.05, 0], aftR: 0.48, mounts: [[xb, -0.18, 2.45, 0.4 * kR], [xb, -0.18, -2.45, 0.4 * kR]], pods: [1, -1].map(s => ({ xm: (xb + xf) / 2, y: -0.18, z: s * 2.45, r: 0.6 * kR, xf, xb })),
+    emit: [1, -1].map(s => [xf + 0.55 * kR, -0.18, s * 2.45, 0.46 * kR]), finX: -2.15,
     nose: [4.4, -0.32, 0], chin: [2.55, -0.66, 0], belly: { x0: -2.7, x1: 0.4, y: -0.84, w: 1.1 }, spine: { x0: -0.9, x1: 1.25, y: 1.02 }, body: fus, len: 8.6,
-    wide: 1.45, coils: [-2.4, 1.2], coilY: 0,
+    wide: 1.45, coils: [-2.4, 1.2], coilY: 0, saddle: { x0: -3.35, x1: -1.15, y: 0.3, z: 1.62, r: 0.28 }, armBase: [1.0, 0.9, 0.62], furnace: [-0.2, 0.98, -0.62],
     armour: [[-0.6, 1.9, 0.15, 1.15], [-0.6, 1.9, H - 1.15, H - 0.15], [-0.6, 1.9, -0.85, -0.05], [-0.6, 1.9, H + 0.05, H + 0.85], [-2.7, -0.6, 0.15, 1.15], [-2.7, -0.6, H - 1.15, H - 0.15],
       [-2.7, 1.9, H + 1.0, 2 * H - 1.0], [1.9, 3.4, -0.7, 0.35], [1.9, 3.4, H - 0.35, H + 0.7], [-0.9, 1.25, 1.2, H - 1.2]],
     navs,
@@ -430,7 +448,7 @@ export const PARTS = {};      // filled by the parts file: eng, tank, shield, gr
 for (const [id, h] of Object.entries(HULLS2)) {
   BUILD[id] = (nm, no, cfg) => {
     const g = new THREE.Group(), o = parse2(cfg), L = LIVERIES[o.liv || h.liv], out = { engines: [], tips: [] };
-    const hp = h.fn(o.only ? new THREE.Group() : g, nm, no, L); hp.pts = Object.assign({}, g.userData.ckPts || {}); hp.nrm = {};
+    const hp = h.fn(o.only ? new THREE.Group() : g, nm, no, L, o); hp.pts = Object.assign({}, g.userData.ckPts || {}); hp.nrm = {};
     const want = k => o.only ? o.only === k[0] : !o.bare;
     // each system's part: where the hangar's tag points (the middle of what it added, or a fallback on the hull)
     const sysPt = {};
@@ -449,7 +467,7 @@ for (const [id, h] of Object.entries(HULLS2)) {
     const modPts = {}; (PARTS.MODS || []).forEach((m, i) => { if (o.mods[m] && hp.pts['m' + i]) modPts[m] = hp.pts['m' + i]; });
     // the Lark's cockpit: where the pilot's eyes are, and the box the Sun's shadow hugs when you look from inside
     const cabin = id === 'lark' && PARTS.cabin ? { c: [2.55, 0.15, 0], r: 2.3 } : null, eye = cabin ? [2.31, 0.65, 0] : null;
-    g.userData.info = { tips: out.tips, engines: out.engines, pts: Object.assign({}, hp.pts || {}, sysPt), hp, navs: hp.navs, modPts, integ: true, cabin, eye };
+    g.userData.info = { tips: out.tips, engines: out.engines, beam: out.beam, kind: out.kind, pts: Object.assign({}, hp.pts || {}, sysPt), hp, navs: hp.navs, modPts, integ: true, cabin, eye };
     return g;
   };
   MODELS[id] = { name: h.name, kind: h.kind, len: h.len, integ: true };
