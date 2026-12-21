@@ -280,6 +280,14 @@ export const MODS = ['rake', 'drone', 'furnace', 'mond', 'moe', 'driver', 'optic
 PARTS.MODS = MODS;
 export const tierOf = n => n >= 200 ? 5 : n >= 100 ? 4 : n >= 50 ? 3 : n >= 25 ? 2 : n >= 10 ? 1 : 0;
 const pick = (a, T) => a[Math.min(a.length - 1, T)];
+// a scoop drone: a small painted body with a sensor eye and two thrusters (the modules' cradle holds them)
+function drone(g, x, y, z, s, P) {
+  const B = body([{ x: -0.35, w: 0.05, t: 0.04 }, { x: -0.2, w: 0.24, t: 0.14, b: 0.1 }, { x: 0.18, w: 0.24, t: 0.14, b: 0.1 }, { x: 0.34, w: 0.05, t: 0.04 }]);
+  const gg = sub(g, x, y, z); gg.scale.setScalar(s);
+  skin(B, gg, { rows: [0, 1.5, B.n - 1], cols: evenCols(4, PI / 4), paint: (r, c, p, n, id) => P(r ? 'accent' : 'alt', jit(id + 700)), gap: 0.012 });
+  noInk(mesh(new THREE.SphereGeometry(0.04, 8, 6), glow(0x8af5ff, 1.8), 0.3, 0, 0, gg));
+  for (const dz of [-0.28, 0.28]) X(mesh(cyl(0.06, 0.08, 0.1, 10), darkM(), -0.05, 0, dz, gg));
+}
 const DEV = {
   // magnetic rake: a boom with a comb of magnet tines that sweeps metal grains out of the regolith
   rake(g, T, P) {

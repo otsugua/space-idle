@@ -243,7 +243,7 @@ let rocks = [], dust = [], tethers = [], parts = [];
 let spawnT = 1, autoT = 4;
 let L = norm([-0.8, 0.45, 0.3]);
 let fx = { shake: 0, flash: 0 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
-const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, tab: 'mods', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
+const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, gbox: null, tab: 'sys', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
 
 // Opened from the Home Screen or in a browser tab (shown in Settings, to help with screen problems)
 const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
@@ -423,7 +423,7 @@ const vnorm = a => { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / 
 // the first angle looks over the ship's shoulder, far enough behind it that its course, and the planet ahead, is on screen
 let AZ0 = -1.07; const EL0 = 0.1, HAZ = 0.58, HEL = 0.24;
 // the hangar looks at the ship from the side for its systems, and from behind and above for the truss of modules
-const hAz = () => (hang.tab === 'mods' && G && G.modBox && G.modBox() ? -1.05 : HAZ), hEl = () => (hang.tab === 'mods' && G && G.modBox && G.modBox() ? 0.42 : HEL);
+const hAz = () => (hang.tab === 'mods' ? 0.95 : hang.tab === 'paint' ? 0.5 : HAZ), hEl = () => (hang.tab === 'mods' ? 0.62 : hang.tab === 'paint' ? 0.2 : HEL);
 // the camera starts as far out as it goes: the ship small against the world. Further out than this it would vanish
 const DK0 = 3;
 const cam3 = { az: AZ0, el: EL0, dk: DK0, taz: AZ0, tel: EL0, tdk: DK0, idle: 0 };
@@ -841,10 +841,10 @@ function anchorW(k) {
   const p = G && G.modSlots ? G.modSlots()[k] : null; return p ? [p[0], p[1] + bobY(), p[2]] : null;
 }
 // the ship's outline on screen, from the corners of its box
-function shipRect(v = CV, withMods) {
+function shipRect(v = CV, withMods, extra) {
   if (v === CV && ck.p > 0.5) return [W * 0.38, H * 0.56, W * 0.62, H * 0.8];
   if (!ship) return [0, 0, 0, 0];
-  const mb = withMods && G && G.modBox ? G.modBox() : null;
+  const mb = extra || (withMods && G && G.modBox ? G.modBox() : null);
   const a = mb ? ship.box[0].map((q, i) => Math.min(q, mb[0][i])) : ship.box[0], b = mb ? ship.box[1].map((q, i) => Math.max(q, mb[1][i])) : ship.box[1];
   const y = bobY(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const X of [a[0], b[0]]) for (const Y of [a[1], b[1]]) for (const Z of [a[2], b[2]]) {
@@ -1671,7 +1671,6 @@ function update(dt) {
   L = norm(L.map((x, i) => lerp(x, tl[i], Math.min(1, dt * 1.5))));
   S.skyOff = (S.skyOff + dt * (S.trip ? 0.0009 : 0.00025)) % 1;
   hang.z = clamp(hang.z + (hang.open ? dt : -dt) / 0.5, 0, 1);
-  $('hCallouts').classList.toggle('show', hang.open && hang.z >= 1);
   camStep(dt);
   // the modules at work
   if (S.started) { const pr = prodRate() * dt; S.res.metal += pr; S.life += pr; }
@@ -2381,7 +2380,8 @@ function render() {
   } else if (ship && hz >= 1) {
     // the parts stay tappable, but nothing is drawn around the ship
     for (const it of hang.items) { const w = anchorW(it.k); if (!w) continue; const s = proj(w); it.x = s[0]; it.y = s[1]; }
-    hang.box = shipRect(CV, hang.tab === 'mods');
+    hang.box = shipRect(CV, false, hang.tab === 'sys' ? hang.gbox : null);
+    sockStep(); thumbStep();
   }
   F.drawParticles(parts);
   if (fx.flash > 0) F.flash(fx.flash * 0.55);
@@ -2809,10 +2809,12 @@ function openHangar() {
   closeSheets(); hint('');
   S.hints.ship = 1;
   if (!canBuy(hang.sel)) hang.sel = SYSTEMS.find(canBuy) || hang.sel;
+  if (anyUpgrade()) hang.tab = 'sys';
   if (ck.on) setCockpit(false);
   hang.open = true; hang.daz = 0; hang.del = 0; hang.dk = 1;
   document.body.classList.add('hangar');
   $('hangar').hidden = false;
+  thumbQ.length = 0;
   renderHangar(true);
   layoutHangar();
   play('open');
@@ -2823,23 +2825,28 @@ function closeHangar(now) {
   if (now) hang.z = 0;
   document.body.classList.remove('hangar');
   $('hangar').hidden = true;
+  thumbQ.length = 0;
+  if (G && G.ghost) G.ghost(null); hang.gbox = null;
 }
+// the ship fills the space the bay leaves free: above the rows of systems, or left of the column of modules or paint
 function layoutHangar() {
   if (!ship) return;
-  const top = $('hTop').getBoundingClientRect().bottom + 12, pr = $('hPanel').getBoundingClientRect();
-  const side = !$('hangar').hidden && pr.width > 0 && pr.left > W * 0.35 && pr.top < H * 0.3;
-  const x0 = 12, x1 = side ? pr.left - 16 : W - 12, y1 = (side || $('hangar').hidden) ? H - 16 : pr.top - 8;
-  // no labels around the ship: it gets the whole free space
-  const availW = (x1 - x0) * 0.86, availH = Math.max(60, y1 - top - 24);
+  const tab = hang.tab, pan = $(tab === 'sys' ? 'hSysW' : tab === 'mods' ? 'hMods' : 'hPaint'), pr = pan.getBoundingClientRect();
+  let top = $('hTop').getBoundingClientRect().bottom + 10, x0 = 12, x1 = W - 12, y1 = H - 12;
+  if (pr.width > 0) { if (pr.left > W * 0.3 && pr.top < H * 0.4) x1 = pr.left - 12; else y1 = pr.top - 4; }
+  for (const id of ['mTot', 'pNote']) {
+    const e = $(id); if (e.hidden) continue; const r = e.getBoundingClientRect(); if (!(r.height > 0)) continue;
+    if (r.top > (top + y1) / 2) y1 = Math.min(y1, r.top - 6); else top = Math.max(top, r.bottom + 6);
+  }
+  const availW = (x1 - x0) * (tab === 'sys' ? 0.8 : 0.86), availH = Math.max(60, y1 - top - (tab === 'mods' ? 40 : 16));
   const mid = [(x0 + x1) / 2, (top + y1) / 2];
   hang.pc = mid.slice();
-  // back the camera off until the whole ship fits between the rows of tags, and shift it so the
-  // ship's outline (not its centre of mass) sits in the middle of the free space
-  // (never closer than 1.6 times the ship's radius, so the whole box stays in front of the camera)
-  const dmin = ship.rad * 1.6, withM = hang.tab === 'mods';
+  // back the camera off until the whole ship (and the part about to be fitted) fits, and shift it so its outline
+  // sits in the middle of the free space (never closer than 1.6 times the ship's radius)
+  const dmin = ship.rad * 1.6, extra = tab === 'sys' ? hang.gbox : null;
   let dist = Math.max(dmin, ship.len * focal() / availW);
   for (let i = 0; i < 16; i++) {
-    const r = shipRect(viewAt(hAz(), hEl(), dist, hang.pc[0], hang.pc[1]), withM), k = Math.max((r[2] - r[0]) / availW, (r[3] - r[1]) / availH);
+    const r = shipRect(viewAt(hAz(), hEl(), dist, hang.pc[0], hang.pc[1]), false, extra), k = Math.max((r[2] - r[0]) / availW, (r[3] - r[1]) / availH);
     if (!(k > 0)) { dist *= 1.5; continue; }
     hang.pc[0] += (mid[0] - (r[0] + r[2]) / 2) * 0.8;
     hang.pc[1] += (mid[1] - (r[1] + r[3]) / 2) * 0.8;
@@ -2849,30 +2856,16 @@ function layoutHangar() {
     if (done) break;
   }
   hang.dist = dist;
-  const v = viewAt(hAz() + hang.daz, hEl() + hang.del, dist * hang.dk, hang.pc[0], hang.pc[1]), rect = shipRect(v, hang.tab === 'mods');
-  const slots = G && G.modSlots ? G.modSlots() : {};
-  const anchors = hang.tab === 'paint' ? [] : hang.tab === 'sys' ? SYSTEMS.map(k => [k, ptW(k)]) : Object.keys(slots).map(id => [id, [slots[id][0], slots[id][1] + bobY(), slots[id][2]]]);
-  const items = anchors.map(([k, w]) => { const s = project(v, w); return { k, x: s[0], y: s[1] }; });
-  hang.items = items;
-  hang.box = rect;
+  const v = viewAt(hAz() + hang.daz, hEl() + hang.del, dist * hang.dk, hang.pc[0], hang.pc[1]);
+  hang.items = tab === 'sys' ? SYSTEMS.map(k => { const s = project(v, ptW(k)); return { k, x: s[0], y: s[1] }; }) : [];
+  hang.box = shipRect(v, false, extra);
 }
-function selectSys(k) { hang.sel = k; sfx.tap(); renderHangar(true); }
+function selectSys(k) { if (hang.sel === k) return; hang.sel = k; hang.sinfo = false; sfx.tap(); renderHangar(true); if (hang.open) layoutHangar(); }
+// a tap on one of the ship's parts picks its system
 function hangarTap(x, y) {
   let best = null, bd = 1e9;
   for (const it of hang.items) { const d = Math.hypot(x - it.x, y - it.y); if (d < bd) { bd = d; best = it; } }
-  if (best && bd < 56) { hang.tab === 'sys' ? selectSys(best.k) : selectMod(best.k); return; }
-  const [a, b, c, d] = hang.box || [0, 0, 0, 0];
-  if (x < a - 20 || x > c + 20 || y < b - 60 || y > d + 60) { closeHangar(); sfx.tap(); }
-}
-function specOf(k, lv) {
-  const c = UPG[k].lv[lv - 1];
-  switch (k) {
-    case 'eng': return `Specific impulse ${nf(c.isp, 0)} s` + (c.kind === 'sep' ? ' · needs sunlight, so only inside 3 AU' : c.kind === 'nep' ? ' · works anywhere' : '');
-    case 'tank': return `${c.cap} t of propellant · ice refinery ×${nf(c.ref, 2)}`;
-    case 'shield': return `${c.gcm} g/cm² of shielding`;
-    case 'grab': return `${c.cables} ${c.cables > 1 ? 'beams' : 'beam'} · ${Math.round(c.eff * 100)}% recovered` + (c.auto ? ` · automatic, every ${nf(c.auto, 1)} s` : '');
-  }
-  return '';
+  if (best && bd < 56) selectSys(best.k);
 }
 // small glyphs: what each module, system and resource is
 const GLY = {
@@ -2891,31 +2884,102 @@ const GLY = {
   shield: '<path d="M8 1.5l5.5 2v4c0 3.5-2.5 5.8-5.5 7-3-1.2-5.5-3.5-5.5-7v-4z"/>', grab: '<path d="M2 14l7-7M9 7l1.2-3.5L13.5 6.8 10 8z"/>'
 };
 const gly = (n, cls = 'ic') => `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true">${GLY[n] || ''}</svg>`;
-function selectMod(id) { hang.msel = id; hang.info.add(id); sfx.tap(); renderHangar(true); const r = $('mList').querySelector(`.mrow[data-id="${id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); }
-function setTab(k) { if (hang.tab === k) return; hang.tab = k; hang.daz = 0; hang.del = 0; $('hCallouts')._h = null; renderHangar(true); if (hang.open) layoutHangar(); }
+function selectMod(id) { hang.msel = id; sfx.tap(); renderHangar(true); const r = $('mList').querySelector(`.mrow[data-id="${id}"]`); if (r) r.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+function setTab(k) { if (hang.tab === k) return; hang.tab = k; hang.daz = 0; hang.del = 0; thumbQ.length = 0; renderHangar(true); if (hang.open) layoutHangar(); }
 $('tMods').onclick = () => { setTab('mods'); sfx.tap(); };
 $('tSys').onclick = () => { setTab('sys'); sfx.tap(); };
 $('tPaint').onclick = () => { setTab('paint'); sfx.tap(); };
+
+// ----- small pictures of the parts: made one at a time while the bay is open, kept for the session -----
+const thumbCache = new Map(), thumbQ = []; let thumbNext = 0;
+function thumb(model, w, h, o = {}, empty = '') {
+  const key = model + '|' + w + 'x' + h, v = thumbCache.get(key);
+  if (v === '') return `<em>${esc(empty)}</em>`;
+  if (v === undefined && !thumbQ.some(q => q.key === key)) thumbQ.push({ key, model, w, h, o });
+  return `<img data-th="${esc(key)}" alt="">`;
+}
+function fillThumbs() {
+  $('hangar').querySelectorAll('img[data-th]').forEach(im => {
+    const v = thumbCache.get(im.dataset.th);
+    if (v && im.getAttribute('src') !== v) im.src = v;
+    else if (v === '') { const e = document.createElement('em'); e.textContent = im.closest('[data-empty]')?.dataset.empty || ''; im.replaceWith(e); }
+  });
+}
+function thumbStep() {
+  if (!hang.open || !thumbQ.length || !G || !G.snap || performance.now() < thumbNext) return;
+  const q = thumbQ.shift(), t0 = performance.now();
+  let url = '';
+  try { const cv = G.snap(q.model, q.w, q.h, q.o); url = cv ? cv.toDataURL('image/png') : ''; } catch (e) { url = ''; }
+  thumbCache.set(q.key, url);
+  // let a few frames go by between pictures, so the bay keeps moving
+  thumbNext = performance.now() + Math.min(400, 60 + (performance.now() - t0) * 0.6);
+  fillThumbs();
+}
+// ----- the part about to be fitted, drawn in place on the ship -----
+const paintOf = () => (S.paint && LIVERIES[S.paint] ? S.paint : 'ash'), paintSfx = () => (S.paint && LIVERIES[S.paint] ? '/L=' + S.paint : '');
+const stageLv = k => STAGES[k][stageOf(k, S.lv[k] || 1)][0];
+// one system's parts alone, at the first level of a stage (the others at their own)
+const partModel = (k, lv, solo) => SHIP_ID + '@' + SYSTEMS.map(j => j[0] + (j === k ? lv : solo ? 1 : stageLv(j))).join('') + 'o' + k[0] + paintSfx();
+let ghostCol = null, ghostUI = '';
+function themeHex(v) { const c = getComputedStyle(document.documentElement).getPropertyValue(v).trim(); const m = /^#([0-9a-f]{6})$/i.exec(c); return m ? parseInt(m[1], 16) : 0xffd166; }
+function updateGhost() {
+  if (!G || !G.ghost) return;
+  if (ghostUI !== uiName()) { ghostUI = uiName(); ghostCol = themeHex('--ochre'); }
+  let m = null;
+  if (hang.open && hang.tab === 'sys') {
+    const k = hang.sel, lv = S.lv[k], nxt = UPG[k].lv[lv];
+    if (nxt && !locked(nxt) && stageOf(k, lv + 1) !== stageOf(k, lv)) m = partModel(k, STAGES[k][stageOf(k, lv + 1)][0]);
+  }
+  const was = hang.gbox; hang.gbox = G.ghost(m, ghostCol);
+  if (hang.open && JSON.stringify(was) !== JSON.stringify(hang.gbox)) requestAnimationFrame(layoutHangar);
+}
+// ----- the module sockets: numbered rings on the hull, dashed while the hatch is closed -----
+function sockStep() {
+  const el = $('hSock');
+  if (hang.tab !== 'mods' || !ship || !ship.pts) { if (el.childElementCount) setHTML(el, ''); return; }
+  const h = MODULES.map((m, i) => `<button class="sk${modN(m.id) ? '' : ' off'}${hang.msel === m.id ? ' on' : ''}" data-id="${m.id}" aria-label="Socket ${i + 1}: ${esc(m.name)}">${i + 1}</button>`).join('');
+  if (setHTML(el, h)) el.querySelectorAll('.sk').forEach(b => b.onclick = e => { e.stopPropagation(); selectMod(b.dataset.id); });
+  const at = [], by = bobY();
+  el.querySelectorAll('.sk').forEach((b, i) => {
+    const p = ship.pts['m' + i], s = p && proj([p[0], p[1] + by, p[2]]);
+    if (!s || !(s[2] > 0)) { b.style.display = 'none'; return; }
+    let x = s[0], y = s[1];
+    for (let k = 0; k < 6 && at.some(([a, c]) => Math.hypot(a - x, c - y) < 31); k++) { x += 22; y += 16; }
+    at.push([x, y]); b.style.display = ''; b.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+  });
+}
 // the paint: any livery on any level, kept from one mission to the next
 const hexc = c => '#' + c.toString(16).padStart(6, '0');
+const LIV_NOTE = { ash: 'Grey primer and a red-orange stripe: the plain finish the Lark leaves the works in.', survey: 'Light grey over a dark blue belly: white paint reflects most sunlight, so the cabin keeps cooler.',
+  chrome: 'Polished metal reflects sunlight too, but it also holds the heat in: a bare-metal ship runs warm in the shade.' };
 function renderPaint() {
-  const cur = S.paint && LIVERIES[S.paint] ? S.paint : 'ash';
-  setHTML($('pList'), Object.entries(LIVERIES).map(([id, L]) => `<button class="pnt" data-id="${id}" aria-pressed="${id === cur}"><i style="background:linear-gradient(90deg,${hexc(L.hull)} 0 52%,${hexc(L.accent)} 52% 74%,${hexc(L.belly)} 74%)"></i>${esc(L.name)}</button>`).join(''));
+  const cur = paintOf();
+  const base = shipModel().replace(/\/L=[a-z0-9]+/, '');
+  const rows = Object.entries(LIVERIES).map(([id, L]) => `<button class="pnt" data-id="${id}" aria-pressed="${id === cur}"><span class="th">${thumb(base + '/L=' + id, 104, 44, { az: -0.62, el: 0.2 })}</span>` +
+    `<span><b>${esc(L.name)}</b><span class="swc" aria-hidden="true"><i style="background:${hexc(L.hull)}"></i><i style="background:${hexc(L.accent)}"></i><i style="background:${hexc(L.belly)}"></i></span></span><em>${id === cur ? 'On the ship' : ''}</em></button>`).join('');
+  if (setHTML($('pList'), rows)) fillThumbs();
+  if (document.activeElement !== $('pName')) $('pName').value = S.ship || '';
+  $('pNo').textContent = pad2(S.mission || 1);
+  $('pNote').textContent = LIVERIES[cur].name + ' · ' + (LIV_NOTE[cur] || 'The paint only changes the look: every livery protects the hull the same.');
 }
 $('pList').onclick = e => {
   const b = e.target.closest('.pnt'); if (!b) return;
-  const id = b.dataset.id; if ((S.paint || 'ash') === id) return;
-  S.paint = id; sfx.tap(); applyShip(true); save(); renderPaint();
+  const id = b.dataset.id; if (paintOf() === id) return;
+  S.paint = id; sfx.tap(); applyShip(true); save(); renderHangar(true);
 };
+// the name painted on the hull
+$('pName').oninput = e => { const v = cleanName(e.target.value); if (v !== e.target.value) e.target.value = v; if (v.trim()) { S.ship = v.trim(); $('hName').textContent = S.ship; } };
+$('pName').onchange = () => { if (!$('pName').value.trim()) $('pName').value = S.ship; applyShip(true); save(); };
+$('pName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 document.querySelectorAll('.amt button').forEach(b => b.onclick = () => { hang.amt = b.dataset.a === 'max' ? 'max' : +b.dataset.a; sfx.tap(); renderHangar(true); });
-// buying from the list: one handler for all rows, and the list is not redrawn while a finger is on it
+// the module list is not redrawn while a finger is on it
 $('mList').addEventListener('pointerdown', () => { hang.hold = true; });
 addEventListener('pointerup', () => setTimeout(() => { hang.hold = false; }, 60), true);
 addEventListener('pointercancel', () => { hang.hold = false; }, true);
 $('mList').onclick = e => {
-  const inf = e.target.closest('.inf'); if (inf) { const id = inf.dataset.id; hang.info.has(id) ? hang.info.delete(id) : hang.info.add(id); sfx.tap(); hang.hold = false; renderHangar(true); return; }
-  const b = e.target.closest('.mb'); if (!b || b.closest('.unk')) return;
-  hang.msel = b.dataset.id; hang.hold = false; buyMod(b.dataset.id, hang.amt);
+  const by = e.target.closest('.mbuy'); if (by && !by.disabled) { hang.msel = by.dataset.id; hang.hold = false; buyMod(by.dataset.id, hang.amt); return; }
+  const b = e.target.closest('.msel'); if (!b || b.closest('.unk')) return;
+  hang.msel = hang.msel === b.dataset.id ? null : b.dataset.id; hang.hold = false; sfx.tap(); renderHangar(true);
 };
 // the next new place you could go, and how soon you would get there with the best route your ship can fly
 function nextDest() { if (S.trip || inV2()) return null; return ORDER.find(id => id !== S.loc && unlocked(id) && !S.visited.includes(id)) || null; }
@@ -2943,63 +3007,77 @@ const costChips = c => [['metal', c.metal, S.res.metal, fT], ['ice', c.ice, S.re
   .filter(q => q[1] > 0).map(([n, v, have, f]) => `<span class="chip${have + 1e-9 < v ? ' lack' : ''}">${gly(n)}${f(v)}</span>`).join('');
 function renderHangar(full) {
   const cap = UPG.tank.lv[S.lv.tank - 1].cap;
-  setHTML($('hStats'), [['Mass', fT(dryMass(S, UPG))], ['Δv', nf(deltaVMax(S, UPG), 1) + ' km/s']]
-    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(''));
-  // everything on board, beside the prices
   setHTML($('hRes'), [['metal', 'Metal', fT(S.res.metal)], ['prop', 'Propellant', nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' / ' + nf(cap, 0) + ' t'], ['ice', 'Ice', fT(S.res.ice)], ['rare', 'Rare metals', fKg(S.res.rare)]]
-    .map(([k, l, v]) => `<span class="hr ${k}" title="${l}">${gly(k)}<span><i>${l}</i><b>${v}</b></span></span>`).join(''));
-  $('hName').textContent = S.ship; $('hKick').textContent = MODELS[SHIP_ID].name + ' · ' + MODELS[SHIP_ID].kind;
+    .map(([k, l, v]) => `<span class="hr ${k}"><i>${l}</i><b>${v}</b></span>`).join(''));
+  if (document.activeElement !== $('pName')) $('hName').textContent = S.ship;
+  $('hKick').textContent = MODELS[SHIP_ID].name + ' · ' + MODELS[SHIP_ID].kind + ' · Refit bay';
   const tab = hang.tab;
   $('tMods').setAttribute('aria-selected', tab === 'mods'); $('tSys').setAttribute('aria-selected', tab === 'sys'); $('tPaint').setAttribute('aria-selected', tab === 'paint');
   $('hMods').hidden = tab !== 'mods'; $('hSysW').hidden = tab !== 'sys'; $('hPaint').hidden = tab !== 'paint';
+  $('mTot').hidden = tab !== 'mods'; $('pNote').hidden = tab !== 'paint'; $('hSock').hidden = tab !== 'mods';
   $('tSysDot').hidden = !anyUpgrade() || tab === 'sys';
-  const tags = tab === 'paint' ? [] : tab === 'sys'
-    ? SYSTEMS.map(k => ({ k, h: gly(k) + UPG[k].short + ' ' + S.lv[k], on: k === hang.sel, up: canBuy(k), l: UPG[k].name + ', level ' + S.lv[k] + (canBuy(k) ? ', upgrade available' : '') }))
-    : MODULES.filter(m => modN(m.id)).map(m => ({ k: m.id, h: gly(m.id) + '×' + modN(m.id), on: m.id === hang.msel, up: false, l: m.name + ' × ' + modN(m.id) }));
-  const ch = setHTML($('hCallouts'), tags.map(q => `<button class="tag${q.on ? ' on' : ''}${q.up ? ' up' : ''}" data-k="${q.k}" aria-label="${esc(q.l)}">${q.h}</button>`).join(''));
-  if (ch) { $('hCallouts').querySelectorAll('.tag').forEach(b => b.onclick = () => tab === 'sys' ? selectSys(b.dataset.k) : selectMod(b.dataset.k)); if (hang.open) layoutHangar(); }
   if (tab === 'mods') renderMods(); else if (tab === 'paint') renderPaint(); else renderSys();
+  updateGhost();
 }
+// a module's look grows at 10, 25, 50, 100 and 200 of a kind
+const modTierN = n => n >= 200 ? 200 : n >= 100 ? 100 : n >= 50 ? 50 : n >= 25 ? 25 : n >= 10 ? 10 : 1;
 function renderMods() {
   const amt = hang.amt, mult = legMult() * bon.metal;
-  setHTML($('mTot'), `<b>+${fRate(prodRate())}</b>` + (S.legacy ? ` · legacy +${S.legacy}%` : '') + (t < boostT ? ` · comet ×${boostK}` : ''));
+  setHTML($('mTot'), `<div><span class="k2">Machines built</span><b>${nf(modsTotal(), 0)}</b></div><div><span class="k2">Metal from machines</span><b>+${fRate(prodRate())}</b></div>` +
+    (S.legacy ? `<div><span class="k2">Legacy</span><b>+${S.legacy}%</b></div>` : '') + (t < boostT ? `<div><span class="k2">Comet</span><b>×${boostK}</b></div>` : ''));
   document.querySelectorAll('.amt button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a) === String(amt)));
   if (hang.hold) return;
+  const nrm = ship && ship.hp && ship.hp.nrm ? ship.hp.nrm : {};
   let teaser = true;
   const rows = MODULES.map((m, i) => {
     const n = modN(m.id);
     if (!modSeen(i)) {
       if (!teaser) return ''; teaser = false;
-      return `<div class="mrow unk"><div class="mb"><span class="ti">?</span><span class="mn"><b>? ? ?</b><small>${gly('metal')}${fT(m.cost)}</small></span><span class="q"></span></div></div>`;
+      return `<div class="mrow unk"><div class="msel"><span class="th"><em>?</em></span><span class="mn"><b>${i + 1} · ? ? ?</b><small>Not yet known</small></span></div><button class="mbuy" disabled><span>${fT(m.cost)}</span><span aria-hidden="true">+</span></button></div>`;
     }
     const k = amt === 'max' ? Math.max(1, modMax(m)) : amt, c = modCostK(m, k, n), can = c <= S.res.metal + 1e-9;
-    const gain = (modRate(m, n + k) - modRate(m, n)) * mult, nm = nextMile(n), info = hang.info.has(m.id);
-    return `<div class="mrow ${can ? 'can' : 'off'}${hang.msel === m.id ? ' sel' : ''}" data-id="${m.id}">` +
-      `<button class="mb" data-id="${m.id}" aria-label="Buy ${k} ${esc(m.name)} for ${fT(c)}"><span class="ti">${gly(m.id)}</span><span class="mn"><b>${esc(m.name)}${m.spec ? '<i class="spec2">Speculative</i>' : ''}</b><small>${gly('metal')}${fT(c)}${k > 1 ? ' · ×' + k : ''} · +${fRate(gain)}</small></span><span class="q">${n}</span></button>` +
-      `<button class="inf" data-id="${m.id}" aria-label="About the ${esc(m.name.toLowerCase())}" aria-expanded="${info}">${gly('info')}</button>` +
-      (info ? `<p class="d">${esc(m.d)}${nm ? ` <em>Output ×2 at ${nm}.</em>` : ''}</p>` : '') + `</div>`;
+    const nm = nextMile(n), open = hang.msel === m.id, d = nrm['m' + i] || [0, 1, 0];
+    const pic = thumb(`${SHIP_ID}@e1t1s1g1om/M=${m.id}:${modTierN(n)}${paintSfx()}`, 76, 46, { dir: [d[0] + 0.5, d[1] + 0.55, d[2] + 0.35] });
+    const pips = MILES.map(v => `<i class="${n >= v ? 'f' : v === nm ? 'nx' : ''}"></i>`).join('');
+    return `<div class="mrow${open ? ' sel' : ''}" data-id="${m.id}"><button class="msel" data-id="${m.id}" aria-expanded="${open}"><span class="th">${pic}</span>` +
+      `<span class="mn"><b>${i + 1} · ${esc(m.name)}${m.spec ? '<i class="spec2">Speculative</i>' : ''}</b><small>${n ? `× ${n} · +${fRate(modRate(m, n) * mult)}` : 'Not built'}</small><span class="ms" aria-hidden="true">${pips}<em>${nm ? 'Next at ' + nm : 'Complete'}</em></span></span></button>` +
+      `<button class="mbuy" data-id="${m.id}" ${can ? '' : 'disabled'} aria-label="Build ${k} ${esc(m.name)} for ${fT(c)}"><span>${fT(c)}${k > 1 ? ' ×' + k : ''}</span><span aria-hidden="true">+</span></button>` +
+      (open ? `<p class="d">${esc(m.d)}${nm ? ` <em>Output ×2 at ${nm}.</em>` : ''}</p>` : '') + `</div>`;
   }).join('');
-  setHTML($('mList'), rows);
+  if (setHTML($('mList'), rows)) fillThumbs();
 }
+// the systems: one row each, every stage of its parts in a strip, the levels in segments under them
+const VIEW_OF = { eng: { az: 1.25, el: 0.22 }, tank: { az: 0.9, el: -0.35 }, shield: { az: -0.75, el: 0.3 }, grab: { az: -0.7, el: 0.22 } };
 function renderSys() {
-  const lc = setHTML($('hList'), SYSTEMS.map(k => {
-    const sys = UPG[k], lv = S.lv[k];
-    const pips = sys.lv.map((l, i) => `<i class="${i < lv ? 'f' : i === lv && !locked(l) ? 'nx' : ''}${locked(l) ? ' lock' : ''}${sys.eras.some(e => e[0] === i + 1 && i > 0) ? ' gap' : ''}"></i>`).join('');
-    return `<button class="sys${k === hang.sel ? ' on' : ''}${canBuy(k) ? ' up' : ''}" data-k="${k}" aria-pressed="${k === hang.sel}"><b>${gly(k)} ${sys.name}</b><span class="lv">${lv} / ${sys.lv.length}</span><span class="pips" aria-hidden="true">${pips}</span></button>`;
-  }).join(''));
-  if (lc) $('hList').querySelectorAll('.sys').forEach(b => b.onclick = () => selectSys(b.dataset.k));
-  const k = hang.sel, sys = UPG[k], lv = S.lv[k], nxt = sys.lv[lv];
-  let h = `<div class="lvbig">LV ${lv}${nxt ? `<i>→</i><u>${lv + 1}</u>` : ''}</div>`;
-  if (!nxt) h += `<p class="more">${esc(sys.lv[lv - 1].n)} · maximum level.</p>`;
-  else {
-    h += `<div class="nums">${sysNums(k, lv).map(([lab, a, b]) => `<span>${esc(lab)}</span><b>${a}${String(b) !== String(a) ? `<i>→</i><u>${b}</u>` : ''}</b>`).join('')}</div>`;
-    h += `<button class="why" id="sInf" aria-expanded="${hang.sinfo}">${gly('info')}${esc(nxt.n)}</button>` + (hang.sinfo ? `<p class="more">${nxt.d}</p>` : '');
-    if (locked(nxt)) h += `<p class="why">${gly('lock')}Opens in Volume II</p><button class="btn plain" id="bBuy" disabled>Locked</button>`;
-    else { const c = cost(nxt.cost); h += `<div class="cost">${costChips(c)}</div><button class="btn" id="bBuy" ${afford(c) ? '' : 'disabled'}>Upgrade</button>`; }
+  const rows = SYSTEMS.map(k => {
+    const sys = UPG[k], lv = S.lv[k], st = STAGES[k], cs = stageOf(k, lv), nxt = sys.lv[lv], ns = nxt ? stageOf(k, lv + 1) : -1, lk = !!nxt && locked(nxt), on = k === hang.sel;
+    const cols = st.map((q, i) => {
+      const a = q[0], b = st[i + 1] ? st[i + 1][0] : sys.lv.length + 1, state = i === cs ? 'c' : i < cs ? 'd' : i === ns ? 'n' : 'f';
+      let segs = ''; for (let L = a; L < b; L++) segs += `<i class="${L < lv ? 'f' : L === lv ? 'cur' : L === lv + 1 && !lk ? 'nx' : locked(sys.lv[L - 1]) ? 'lk' : ''}"></i>`;
+      return `<div class="stg ${state}" data-empty="Inside the hull" title="${esc(q[1])} · levels ${a}–${b - 1}"><span class="th">${thumb(partModel(k, a, true), 96, 50, VIEW_OF[k], 'Inside the hull')}</span><span class="seg" aria-hidden="true">${segs}</span><span class="sn">${esc(q[1])}</span></div>`;
+    }).join('');
+    let buy;
+    if (!nxt) buy = `<span class="lvn">Level ${lv}</span><span class="lkd" style="color:var(--soft)">Maximum</span>`;
+    else if (lk) buy = `<span class="lvn">LV ${lv} → ${lv + 1}</span><span class="lkd">${gly('lock')}Volume II</span><button class="sb" disabled><span>Locked</span></button>`;
+    else { const c = cost(nxt.cost); buy = `<span class="lvn">LV ${lv} → ${lv + 1}</span><span class="cost">${costChips(c)}</span><button class="sb${on ? ' on' : ''}" data-k="${k}" ${afford(c) ? '' : 'disabled'} aria-label="${ns !== cs ? 'Install' : 'Upgrade'} ${esc(sys.name)}: ${esc(nxt.n)}"><span>${ns !== cs ? 'Install' : 'Upgrade'}</span><span aria-hidden="true">→</span></button>`; }
+    return `<div class="srow${on ? ' on' : ''}${canBuy(k) ? ' up' : ''}" data-k="${k}"><button class="sid" data-k="${k}" aria-pressed="${on}"><b>${esc(sys.name)}</b><span>Level ${lv} / ${sys.lv.length}</span><small>${esc(sys.lv[lv - 1].n)}</small></button>` +
+      `<div class="strip" data-k="${k}">${cols}</div><div class="sbuy">${buy}</div></div>`;
+  }).join('');
+  if (setHTML($('hList'), rows)) {
+    fillThumbs();
+    $('hList').querySelectorAll('.srow').forEach(r => r.onclick = e => { const b = e.target.closest('.sb'); if (b) { if (!b.disabled) { hang.sel = b.dataset.k; buy(b.dataset.k); } return; } selectSys(r.dataset.k); });
   }
-  if (!setHTML($('hBody'), h)) return;
-  const bb = $('bBuy'); if (bb && !bb.disabled) bb.onclick = () => buy(k);
-  const si = $('sInf'); if (si) si.onclick = () => { hang.sinfo = !hang.sinfo; sfx.tap(); renderHangar(true); };
+  // the chosen system's next level, above the rows: what it is, and what it changes
+  const k = hang.sel, sys = UPG[k], lv = S.lv[k], nxt = sys.lv[lv];
+  let h;
+  if (!nxt) h = `<span class="ntag">${esc(sys.name)} · maximum</span><span class="nn">${esc(sys.lv[lv - 1].n)}</span>`;
+  else {
+    const ns = stageOf(k, lv + 1), nw = ns !== stageOf(k, lv);
+    h = `<span class="ntag${nw ? ' y' : ''}">Next · ${esc(nw ? STAGES[k][ns][1] : sys.name + ' level ' + (lv + 1))}</span><span class="nn">${esc(nxt.n)}</span>` +
+      sysNums(k, lv).map(([lab, a, b]) => `<span class="nv"><i>${esc(lab)}</i>${a}${String(a) !== String(b) ? `<i>→</i><u>${b}</u>` : ''}</span>`).join('') +
+      `<button class="ninf" id="sInf" aria-expanded="${hang.sinfo}" aria-label="About this level">${gly('info')}</button>` + (hang.sinfo ? `<p class="nd">${nxt.d}</p>` : '');
+  }
+  if (setHTML($('hNext'), h)) { const si = $('sInf'); if (si) si.onclick = () => { hang.sinfo = !hang.sinfo; sfx.tap(); renderHangar(true); if (hang.open) layoutHangar(); }; }
 }
 function buy(k) {
   const nxt = nextLv(k); if (!nxt || locked(nxt)) return;
@@ -3009,6 +3087,7 @@ function buy(k) {
   play('upgrade'); toast(UPG[k].name + ' · ' + nxt.n);
   applyShip();
   save(); updateHUD(true);
+  if (hang.open) requestAnimationFrame(layoutHangar);
 }
 
 // ----- arrival card -----
@@ -3676,7 +3755,7 @@ if (location.search.includes('debug')) window.__si = {
   obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, holeHere, holeLevel, setHoleLv: n => { holeLv = n; }, lookAlong, camRot, holeStarDir, canView, noseAt: () => noseAt(), skyW, nearStars, velW, endTurn: () => { skyTurn = null; }, glowLog: () => glowLog,
   // the incremental economy
   mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
-  hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),
+  G3: () => G, res: o => { Object.assign(S.res, o); updateHUD(true); }, ui: n => { S.ui = n; applyUI(); if (hang.open) renderHangar(true); }, hangDbg: () => ({ z: hang.z, dist: hang.dist, pc: hang.pc, box: hang.box, rect: shipRect(CV), mrect: shipRect(CV, true), tags: [...document.querySelectorAll('#hCallouts .tag')].map(e => [e.dataset.k, e.style.left, e.style.top]), d: vlen(vsub(CV.pos, shipT())), rad: ship.rad, len: ship.len, top: $('hTop').getBoundingClientRect().bottom }),
   rareCard: i => showRare(SPECIMENS[i], 'H', 1400, { metal: 320, ice: 110, rare: 0.4 }), askRestart: () => askRestart(),
   comet: () => { spawnComet(); return comet; }, catchComet, cometObj: () => comet, setMetal: v => { S.res.metal = v; updateHUD(true); }, offline, openHangar, setTab: k => setTab(k), applyShip, beamList: () => beamList(1), lv: o => { Object.assign(S.lv, o); applyShip(true); updateHUD(true); } };
 // ----- buttons -----

@@ -541,6 +541,7 @@ export function create3D(canvas) {
     if (integ(model)) model = withMods(model);
     const key = model + '|' + name + '|' + no;
     if (key === shipKey && ship && !force) return shipInfo;
+    if (ghostG) dropGhost();
     if (ship) { shipRoot.remove(ship); disposeTree(ship); }
     plumes.length = 0; modGroup = null; modKey = ''; orbiters.length = 0;
     ship = buildShip(model, name, no); shipKey = key; shipInfo = ship.userData.info;
@@ -937,6 +938,88 @@ void main(){
     return out;
   }
 
+  // one picture of one model, cropped to it, for the refit bay's small pictures: a canvas, or null when the model is empty
+  // (o.az, o.el: where the camera looks from, in radians; o.dir: look from along this direction instead)
+  const snapRT = new Map();
+  function snap(model, w = 96, h = 50, o = {}) {
+    const W2 = w * 2, H2 = h * 2, key = W2 + 'x' + H2;
+    if (!snapRT.has(key)) snapRT.set(key, [new THREE.WebGLRenderTarget(W2, H2, { samples: 4 }), new THREE.WebGLRenderTarget(W2, H2), new Uint8Array(W2 * H2 * 4)]);
+    const [rt, rt2, px] = snapRT.get(key);
+    const sc = new THREE.Scene(), c = new THREE.PerspectiveCamera(28, w / h, 0.05, 500);
+    const l = new THREE.DirectionalLight(0xfff4e6, 3.2), head = new THREE.DirectionalLight(0xdfe8ff, 1.3); l.position.set(-30, 60, 70); sc.add(l, head, new THREE.AmbientLight(0x8090b0, 0.55));
+    const s = buildShip(model, o.name || '', o.no || '00');
+    s.traverse(m => { if (m.isLight) m.visible = false; });
+    const bb = new THREE.Box3();
+    s.traverse(m => { if ((m.isMesh || m.isLineSegments) && m.geometry && !m.isSprite) { m.geometry.computeBoundingBox(); if (m.geometry.boundingBox && isFinite(m.geometry.boundingBox.min.x)) bb.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); } });
+    if (bb.isEmpty()) { disposeTree(s); return null; }
+    sc.add(s);
+    const ctr = bb.getCenter(new THREE.Vector3()), rad = Math.max(0.05, bb.getSize(new THREE.Vector3()).length() / 2);
+    let dir;
+    if (o.dir) dir = new THREE.Vector3(...o.dir).normalize();
+    else { const az = o.az ?? 0.62, el = o.el ?? 0.3; dir = new THREE.Vector3(-Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)); }
+    l.position.copy(ctr).add(new THREE.Vector3(dir.x * 40 - 30, 60, dir.z * 40 + 40));
+    const d = rad / Math.tan(14 * Math.PI / 180);
+    c.position.copy(ctr).addScaledVector(dir, d); head.position.copy(c.position).add(new THREE.Vector3(0, rad, 0)); head.target.position.copy(ctr); sc.add(head.target); c.near = Math.max(0.01, d - rad * 2); c.far = d + rad * 2; c.updateProjectionMatrix(); c.lookAt(ctr); c.updateMatrixWorld();
+    const keep = [W, H, PR], ao = post.uniforms.uAO.value;
+    post.uniforms.uAO.value = 0; setHullRes(W2, H2, 2);
+    const shoot = () => {
+      renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(sc, c);
+      post.uniforms.uScene.value = rt.texture; post.uniforms.uDpr.value = 2;
+      renderer.setRenderTarget(rt2); renderer.clear(); renderer.render(postScene, postCam);
+      renderer.readRenderTargetPixels(rt2, 0, 0, W2, H2, px);
+    };
+    shoot();
+    // crop to what was drawn, with a margin, keeping the shape of the picture
+    let x0 = W2, x1 = -1, y0 = H2, y1 = -1;
+    for (let y = 0; y < H2; y += 2) for (let x = 0; x < W2; x += 2) if (px[(y * W2 + x) * 4 + 3] > 30) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    let ok = x1 > x0 && y1 > y0;
+    if (ok) {
+      const m = o.margin ?? 1.18; let cw = (x1 - x0 + 2) * m, ch = (y1 - y0 + 2) * m;
+      if (cw / ch > W2 / H2) ch = cw * H2 / W2; else cw = ch * W2 / H2;
+      const cx = (x0 + x1) / 2, cy = H2 - (y0 + y1) / 2;
+      if (cw < W2 * 0.98) { c.setViewOffset(W2, H2, cx - cw / 2, cy - ch / 2, cw, ch); shoot(); c.clearViewOffset(); }
+    }
+    let cv = null;
+    if (ok) {
+      cv = document.createElement('canvas'); cv.width = W2; cv.height = H2;
+      const g2 = cv.getContext('2d'), img = g2.createImageData(W2, H2);
+      for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) {
+        const i = ((H2 - 1 - y) * W2 + x) * 4, j = (y * W2 + x) * 4, al = px[i + 3];
+        img.data[j] = al ? Math.min(255, px[i] * 255 / al) : 0; img.data[j + 1] = al ? Math.min(255, px[i + 1] * 255 / al) : 0; img.data[j + 2] = al ? Math.min(255, px[i + 2] * 255 / al) : 0; img.data[j + 3] = al;
+      }
+      g2.putImageData(img, 0, 0);
+    }
+    sc.remove(s); disposeTree(s);
+    renderer.setRenderTarget(null); post.uniforms.uAO.value = ao;
+    setHullRes(Math.round(keep[0] * keep[2]), Math.round(keep[1] * keep[2]), keep[2]);
+    return cv;
+  }
+
+  // the part you are about to fit, drawn in place on the ship as lines of one colour (seen through the hull)
+  let ghostG = null, ghostKey = '', ghostBox = null;
+  const ghostMat = new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, toneMapped: false });
+  const ghostFill = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.07, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  function dropGhost() { if (ghostG) { ghostG.removeFromParent(); ghostG.traverse(m => { if (m.geometry) m.geometry.dispose(); }); } ghostG = null; ghostKey = ''; ghostBox = null; }
+  function ghost(model, col) {
+    if (col != null) { ghostMat.color.setHex(col); ghostFill.color.setHex(col); }
+    if (!model || !ship) { if (ghostG) dropGhost(); return null; }
+    if (model === ghostKey && ghostG && ghostG.parent === ship) return ghostBox;
+    dropGhost();
+    const s = buildShip(model, '', '00'), g = new THREE.Group(), bb = new THREE.Box3();
+    s.updateMatrixWorld(true);
+    s.traverse(m => {
+      if (m.isLineSegments && m.geometry) { const q = m.geometry.clone().applyMatrix4(m.matrixWorld); const l = new THREE.LineSegments(q, ghostMat); l.renderOrder = 20; g.add(l); q.computeBoundingBox(); bb.union(q.boundingBox); }
+      else if (m.isMesh && !m.isSprite && m.geometry && m.geometry.attributes && m.geometry.attributes.position && !(m.material && m.material.type === 'ShaderMaterial')) {
+        const q = m.geometry.clone().applyMatrix4(m.matrixWorld); const f = new THREE.Mesh(q, ghostFill); f.renderOrder = 19; g.add(f); q.computeBoundingBox(); bb.union(q.boundingBox);
+      }
+    });
+    disposeTree(s);
+    if (bb.isEmpty()) return null;
+    ghostG = g; ghostKey = model; ghostBox = [bb.min.toArray(), bb.max.toArray()];
+    ship.add(g);
+    return ghostBox;
+  }
+
   // change the graphics level while the game runs: the materials are compiled again on the next frame
   function setGfx(n) {
     n = Math.max(0, Math.min(3, n | 0)); if (n === GFX) return;
@@ -975,7 +1058,7 @@ void main(){
       renderer.setRenderTarget(null); renderer.clear(); post.uniforms.uScene.value = RT.texture; post.uniforms.uDpr.value = PR; const ao = post.uniforms.uAO.value; post.uniforms.uAO.value = o.ao == null ? 0 : o.ao;
       renderer.render(postScene, postCam); post.uniforms.uAO.value = ao; shown = true; },
     renderer: () => renderer, size: () => [W, H, PR],
-    setGfx, gfx: () => GFX, setMods, modSlots: () => modSlots, modBox: () => modBox,
+    setGfx, gfx: () => GFX, setMods, modSlots: () => modSlots, modBox: () => modBox, snap, ghost,
     THREE, scene, setLook, setShip, setBurn, addRock, dropRock, clearRocks, setBeams, setCam, setLight, resize, render, hide, thumbs,
     get info() { return shipInfo; }, ship: () => ship, rocks: rockRoot
   };
