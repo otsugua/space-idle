@@ -108,7 +108,7 @@ body.travel.peek #hair{display:none}
 body.travel #hint{bottom:calc(var(--gb) + 56px)}
 body.travel:not(.peek):not(.nohud):not(.hangar) #np.live{display:flex}
 body.hangar #top,body.hangar #bot,body.hangar #tr,body.hangar #hair,body.hangar #hint,body.hangar #menu{opacity:0;pointer-events:none!important;visibility:hidden}
-body.nohud #top,body.nohud #bot,body.nohud #ctr,body.nohud #hair,body.nohud #hint,body.nohud #toast,body.nohud #storm,body.hangar #storm,body.nohud #tr>:not(#bHud):not(#bShot),body.nohud #menu{opacity:0;pointer-events:none!important;visibility:hidden}
+body.nohud #top,body.nohud #bot,body.nohud #ctr,body.nohud #hair,body.nohud #hint,body.nohud #toast,body.nohud #storm,body.hangar #storm,body.nohud #fx,body.nohud #tr>:not(#bHud),body.nohud #menu{opacity:0;pointer-events:none!important;visibility:hidden}
 .m{display:block;height:6px;border:1px solid var(--cream);margin-top:4px}.m u{display:block;height:100%;background:var(--verm)}
 #bMap.pulse{animation:pulse 1.4s steps(2) infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 4px rgba(var(--verm-rgb),.35)}}
@@ -121,11 +121,10 @@ body.travel #hair{display:flex}
 /* the interface can be put away to look at the view: only the eye stays, faint, to bring it back */
 .hud .off,.nohud .hud .on{display:none}
 .nohud .hud .off{display:block}
-body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opacity:.5;background:transparent;border-color:rgba(var(--cream-rgb),.45)}
+body.nohud #bHud,#viewer.nohud #vHud{opacity:.45;background:transparent;border-color:transparent;box-shadow:none}
 #vHud{position:absolute;right:calc(var(--gr) + 54px);top:var(--gt)}
 #vShot{position:absolute;right:calc(var(--gr) + 108px);top:var(--gt)}
-#viewer.nohud #vShot{right:calc(var(--gr) + 54px)}
-#viewer.nohud .vt,#viewer.nohud .vb,#viewer.nohud #vHint,#viewer.nohud #vNote,#viewer.nohud #vClose{opacity:0;pointer-events:none;visibility:hidden}
+#viewer.nohud #vShot,#viewer.nohud .vt,#viewer.nohud .vb,#viewer.nohud #vHint,#viewer.nohud #vNote,#viewer.nohud #vClose{opacity:0;pointer-events:none;visibility:hidden}
 #viewer.nohud #vHud{right:var(--gr)}
 #hint,#toast{position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:min(92vw,560px);padding:9px 16px;background:var(--ink);border:1.5px solid var(--cream);font:400 14px/1.45 var(--fm);text-align:center}
 #hint::before{content:"▸ ";color:var(--hot)}
@@ -576,19 +575,17 @@ body.over #ui,body.over #hangar,body.over #card,body.over #fx{visibility:hidden;
 #viewer .vb .icon{font:400 26px/1 var(--fh)}
 #viewer .vb .ghost{background:var(--ink)}
 /* streaks and trip goals */
-#streak{position:absolute;left:0;top:0;display:grid;grid-template-columns:auto auto;column-gap:8px;align-items:center;padding:5px 10px 7px;background:rgba(var(--ink-rgb),.82);border:1.5px solid var(--hot)}
-#streak[hidden]{display:none}
-#streak b{font:800 30px/1 var(--fd);color:var(--hot);letter-spacing:calc(.04em * var(--lsk))}
-#streak span{display:flex;flex-direction:column}
-#streak i{font:700 11.5px var(--fh);font-style:normal;letter-spacing:calc(.24em * var(--lsk));text-transform:uppercase;color:var(--soft)}
-#streak em{font:700 12px var(--fm);font-style:normal;white-space:nowrap;letter-spacing:0;word-spacing:0}
-#streak u{grid-column:1/-1;height:3px;margin-top:5px;background:var(--rule);display:block;text-decoration:none}
-#streak s{display:block;height:100%;background:var(--cream);transform-origin:left;text-decoration:none}
+/* the streak: one quiet line under the metal it multiplies, with the time left as a thin bar */
+#streak{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:7px;display:flex;align-items:baseline;gap:7px;padding-bottom:6px;white-space:nowrap;opacity:0;transition:opacity .35s}
+#streak.on{opacity:1}
+#streak b{font:700 14px/1 var(--fm);color:var(--ochre)}
+#streak em{font:400 12px/1 var(--fm);font-style:normal;color:var(--soft)}
+#streak u{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--rule);text-decoration:none}
+#streak s{display:block;height:100%;background:var(--ochre);transform-origin:left;text-decoration:none}
 #streak.low s{background:var(--verm)}
-#streak.pop b,#streak.big b{animation:skp .3s}
-#streak.big{animation:skb .6s}
-@keyframes skp{0%{transform:scale(1.5)}}
-@keyframes skb{0%{box-shadow:0 0 0 14px rgba(var(--verm-rgb),.5)}100%{box-shadow:0 0 0 0 rgba(var(--verm-rgb),0)}}
+#streak.pop b{animation:skp .3s}
+@keyframes skp{0%{color:var(--cream)}}
+body.hangar #streak{display:none}
 @keyframes rbump{0%{color:var(--verm);transform:scale(1.18);transform-origin:left}}
 #goals{position:absolute;left:var(--gx);top:calc(var(--gt) + 52px);max-width:min(340px,calc(100vw - var(--gx) - var(--gr) - 60px));background:rgba(var(--ink-rgb),.62);border:1px solid var(--rule);z-index:2}
 #goals[hidden]{display:none}
@@ -1002,12 +999,12 @@ html[data-dark] #card{background:rgba(var(--ink-rgb),.86);box-shadow:0 10px 40px
 <canvas id="gl" aria-label="Space. Tap an asteroid to catch it with the beam, or drag to look around your ship. The menu opens your ship."></canvas>
 <canvas id="g3" aria-hidden="true"></canvas>
 <canvas id="fg"></canvas>
-<div id="fx"><div id="streak" hidden><b id="skN">×2</b><span><i>Streak</i><em id="skB"></em></span><u><s id="skBar"></s></u></div></div>
+<div id="fx"></div>
 
 <div id="ui" class="off">
 <div id="uiFrame" aria-hidden="true"><i></i><i></i><i></i><i></i><b id="uiGrid"></b></div>
     <header id="top"><p id="place"><i aria-hidden="true">●</i><span id="placeN">Earth</span></p></header>
-  <div id="ctr" aria-label="Metal"><b id="cMetal">0 t</b><span id="cRate"></span><em id="cBoost" hidden></em></div>
+  <div id="ctr" aria-label="Metal"><b id="cMetal">0 t</b><span id="cRate"></span><em id="cBoost" hidden></em><p id="streak" aria-label="Streak"><b id="skN">×2</b><em id="skB"></em><u><s id="skBar"></s></u></p></div>
   <div id="tr">
     <button id="bCk" class="icon ck" aria-pressed="false" aria-label="Look from the cockpit" title="Cockpit view (C)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 14h17"/><path d="M3.8 14C5 9.4 8 6.8 12 6.8c2.7 0 4.7 1.4 6 3.6"/><circle cx="10.2" cy="11.2" r="1.9"/></svg><span>Cockpit</span></button>
     <button id="bShot" class="icon shot" aria-label="Save this view as a picture" title="Save this view as a picture (P)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 6.5h3.2l1.5-2.2h5.6l1.5 2.2h3.2v9.2h-15z"/><circle cx="10" cy="11" r="3.1"/></svg></button>

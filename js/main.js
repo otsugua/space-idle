@@ -1091,13 +1091,12 @@ function chevron(m, col, a, txt) {
 }
 function drawEdgeMarks(a) {
   edgeMarks = [];
-  if (!S.started || !ship || a < 0.05) return;
+  if (!S.started || !ship || hudOff || a < 0.05) return;
   const from = tipW(0), Rg = range();
   const inView = (x, y, z, r) => z > 0.3 && x > -r * 0.5 && x < W + r * 0.5 && y > -r * 0.5 && y < H + r * 0.5;
   // (not the ones about to drift into view anyway)
   const soon = o => { const q = proj(vadd(o.p, vsc(o.v, 2.5))); return inView(q[0], q[1], q[2], o.r); };
-  // a stone on a collision course is always marked, even with the interface put away
-  const off = rocks.filter(o => o.state === 'free' && (o.haz || !hudOff) && !inView(o.x, o.y, o.z, o.r) && (o.haz || !soon(o)))
+  const off = rocks.filter(o => o.state === 'free' && !inView(o.x, o.y, o.z, o.r) && (o.haz || !soon(o)))
     .map(o => [o, vlen(vsub(o.p, from))]).filter(q => q[0].haz || q[1] <= Rg * (q[0].spec || q[0].big ? 1.8 : 1.15)).sort((p, q) => (q[0].haz ? 1 : 0) - (p[0].haz ? 1 : 0) || p[1] - q[1]).slice(0, 6);
   for (const [o, dist] of off) {
     const m = edgeAt(toView(vsub(o.p, CV.pos))), col = o.haz ? F.VERM : o.spec ? TIERS[o.spec.tier].col : o.big ? F.VERM : F.CREAM;
@@ -1189,6 +1188,7 @@ function addRes(y) { S.res.ice += y.ice; S.res.metal += y.metal; S.res.rare += y
 // labels that appear close together stack downwards instead of overlapping
 let ftLast = { t: -9, x: 0, y: 0, n: 0 };
 function floatText(kick, lines, x, y, soft) {
+  if (hudOff) return;
   if (t - ftLast.t < 1.4 && Math.abs(x - ftLast.x) < 160 && Math.abs(y - ftLast.y) < 120) { ftLast.n = (ftLast.n + 1) % 3; y += ftLast.n * 70; }
   else { ftLast.n = 0; ftLast.x = x; ftLast.y = y; }
   ftLast.t = t;
@@ -1269,28 +1269,22 @@ function bumpStreak(o) {
   // in a meteoroid stream a streak lasts half as long again
   chain.win = (o && o.stream ? STREAK_T * 1.5 : STREAK_T) + bon.chain;
   if (chain.n >= 2) {
-    const big = MILE_S.includes(chain.n), e = $('streak');
+    const e = $('streak');
     sfx.streak(chain.n);
-    e.hidden = false;
-    $('skN').textContent = '×' + chain.n; $('skB').textContent = '+' + Math.round(chainMult(chain.n) * 100 - 100) + '% yield';
-    e.classList.remove('pop', 'big'); void e.offsetWidth; e.classList.add(big ? 'big' : 'pop');
-    if (big) { fx.flash = Math.max(fx.flash, 0.22); buzz([15, 30, 15, 30, 40]); }
-    if (!S.hints.streak) { S.hints.streak = 1; hint('A streak: every catch within six seconds of the last pays 15% more. Keep it going.', 6000); }
+    $('skN').textContent = '×' + chain.n; $('skB').textContent = '+' + Math.round(chainMult(chain.n) * 100 - 100) + '%';
+    e.classList.remove('pop'); void e.offsetWidth; e.classList.add('on', 'pop');
+    if (MILE_S.includes(chain.n)) buzz([15, 30, 15, 30, 40]);
+    if (!S.hints.streak && !hudOff) { S.hints.streak = 1; hint('A streak: every catch within six seconds of the last pays 15% more. It shows under your metal.', 6000); }
   }
   goalMax('streak', chain.n);
   return chainMult(chain.n);
 }
-function endStreak(quiet) {
-  if (chain.n >= 3 && !quiet && ship) { const [x0, y0] = shipRect(); floatText(null, ['Streak over · ×' + chain.n], x0, y0 - 40, true); }
-  chain.n = 0; chain.t = -9; $('streak').hidden = true;
-}
+function endStreak() { chain.n = 0; chain.t = -9; $('streak').classList.remove('on'); }
 function streakStep() {
-  if (chain.n < 2 || !ship) return;
+  if (chain.n < 2) return;
   const k = 1 - (t - chain.t) / chain.win;
   if (k <= 0) { endStreak(); return; }
-  const e = $('streak'), [x0, y0, x1] = shipRect();
-  e.style.transform = `translate(${Math.round(clamp((x0 + x1) / 2 - 74, 8, W - 160))}px,${Math.round(Math.max(60, y0 - 88))}px)`;
-  $('skBar').style.transform = `scaleX(${k.toFixed(3)})`; e.classList.toggle('low', k < 0.3);
+  $('skBar').style.transform = `scaleX(${k.toFixed(3)})`; $('streak').classList.toggle('low', k < 0.3);
 }
 // a puff of dust where something is struck
 function puff(x, y, n, col, sp = 70) {
@@ -1305,7 +1299,8 @@ const HAZ_T = 9;
 const hazGap = () => S.trip ? 55 + rnd() * 60 : 130 + rnd() * 110;
 const hazOn = () => rocks.find(o => o.haz && o.state === 'free');
 const sheetsShut = () => $('sheetMap').hidden && $('sheetMsg').hidden && $('sheetSet').hidden && $('sheetRadio').hidden;
-const away = () => modal() || hang.open || document.hidden || !$('card').hidden || !sheetsShut() || !$('confirm').hidden || !$('setup').hidden;
+// with the interface put away no warning can be shown either, so none is sent
+const away = () => hudOff || modal() || hang.open || document.hidden || !$('card').hidden || !sheetsShut() || !$('confirm').hidden || !$('setup').hidden;
 const shipHit = () => ship ? Math.max(1.5, vlen(vsub(ship.box[1], ship.box[0])) * 0.3) : 2;
 function spawnHazard() {
   const D = d0(), T = shipT(), dist = D * 4.4;
@@ -1358,7 +1353,7 @@ function impact(o) {
   puff(x, y, 24, F.VERM, 190); puff(x, y, 12, F.OCHRE, 90);
   if (G && G.dust) { const c = shipT(); G.dust({ p: c, n: 26, r: 2, sp: 5, s: 2.6, life: 1.8, type: o.type }, t); G.chips({ p: c, n: 26, r: 2, sp: 6, s: 0.2, life: 2, type: o.type }, t); }
   tug(vsub(shipT(), o.p), 0.35);
-  endStreak(true);
+  endStreak();
   const ls = [lost.metal > 0.05 && '−' + fT(lost.metal) + ' metal', lost.ice > 0.05 && '−' + fT(lost.ice) + ' ice', lost.rare > 0.004 && '−' + fKg(lost.rare) + ' rare metals'].filter(Boolean);
   floatText('Impact · ' + UPG.shield.lv[lv - 1].n + ' held', ls.length ? ls : ['No cargo to lose'], x0, y0 - 70, false);
   if (!S.hints.hit) { S.hints.hit = 1; hint(`The shields took the blow, but ${Math.round(loss * 100)}% of the cargo was knocked loose. Better shields lose less.`, 8000); }
@@ -1444,6 +1439,7 @@ function drawComet(a) {
   if (!comet || a < 0.05) return;
   const c = comet, ctx = F.getCtx(), s = proj(c.p), fade = clamp(Math.min(c.k / 1.2, (COMET_T - c.k) / 1.5), 0, 1) * a;
   if (!(s[2] > 0.3) || s[0] < -30 || s[0] > W + 30 || s[1] < -30 || s[1] > H + 30) {
+    if (hudOff) return;
     const m = edgeAt(toView(vsub(c.p, CV.pos))); chevron(m, F.OCHRE, (0.7 + 0.3 * Math.sin(t * 5)) * fade, 'Comet'); edgeMarks.push({ x: m.x, y: m.y, p: c.p });
     return;
   }
@@ -1607,7 +1603,7 @@ function starCheck(id) {
 function departStar(to) {
   if (S.trip) return;
   const c = starCheck(to); if (!c.go) return;
-  endStreak(true);
+  endStreak();
   const op = leaveOutpost();
   S.res.prop = 0; // the whole tank, burnt on the way out and on the way in
   const days = c.pr.tau * 365.25;
@@ -1636,7 +1632,7 @@ function depart(to, kind) {
   S.trip = { from: S.loc, to, t0: Date.now(), dur: secs * 1000, days: o.days, kind, dv: o.dv, dist: o.dist, use: o.use, nv: leaveFrom(navNow(), flightEnv()) };
   S.trip.goals = makeGoals(secs, region());
   hazT = S.trip.goals.some(g => g.k === 'deflect') ? 16 + rnd() * 14 : hazGap() * 0.6;
-  endStreak(true); renderGoals(); showGoals(9000);
+  endStreak(); renderGoals(); showGoals(9000);
   rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
   if (!storm.phase) storm.next = Math.min(storm.next, 12 + rnd() * 13);
   closeSheets(); closeHangar(true);
@@ -2278,7 +2274,7 @@ function render() {
     drawGrit(rockA);
     for (const o of rocks) {
       if (!(o.z > 0.3)) continue;
-      if (o.photo) {
+      if (o.photo && !hudOff) {
         if (o.shot) { const k = t - o.shot; if (k < 1.2) F.brackets(o.x - o.r * 1.7, o.y - o.r * 1.7, o.x + o.r * 1.7, o.y + o.r * 1.7, 12, F.VERM, 2.2); }
         else F.finder(o.x, o.y, o.r * 1.7 + Math.sin(t * 4) * 2, 0.85 * rockA, F.CREAM);
       }
@@ -2309,13 +2305,13 @@ function render() {
       ctx.globalAlpha = 1;
     }
     // big stones in a stream get red brackets
-    for (const o of rocks) if (o.big && o.state === 'free' && o.z > 0.3) { const s = Math.max(12, o.r * 1.4) + Math.sin(t * 6) * 2; ctx.globalAlpha = 0.85 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.6); ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.fillText('Big stone', o.x + s + 4, o.y - s + 8); ctx.globalAlpha = 1; }
-    if (hz <= 0) drawHazards(ctx, rockA);
+    if (!hudOff) for (const o of rocks) if (o.big && o.state === 'free' && o.z > 0.3) { const s = Math.max(12, o.r * 1.4) + Math.sin(t * 6) * 2; ctx.globalAlpha = 0.85 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.6); ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.fillText('Big stone', o.x + s + 4, o.y - s + 8); ctx.globalAlpha = 1; }
+    if (hz <= 0 && !hudOff) drawHazards(ctx, rockA);
     if (hz <= 0) { drawEdgeMarks(rockA); if (S.started) drawRadiant(rockA); drawComet(rockA); } else edgeMarks = [];
     // a locked shot: brackets on the rock, and the point where harpoon and rock will meet
-    for (const q of tethers) if (q.lock && q.phase === 'shoot' && q.lock.z > 0.3) { const o = q.lock, s = Math.max(12, o.r * 1.35); F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.8); }
-    for (const q of tethers) if (q.phase === 'reel' && q.heavy && q.rock.z > 0.3) F.gauge(q.rock.x, q.rock.y, q.rock.r + 14, q.ten, Math.min(1, q.k));
-    for (const a of aims) {
+    if (!hudOff) for (const q of tethers) if (q.lock && q.phase === 'shoot' && q.lock.z > 0.3) { const o = q.lock, s = Math.max(12, o.r * 1.35); F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.8); }
+    if (!hudOff) for (const q of tethers) if (q.phase === 'reel' && q.heavy && q.rock.z > 0.3) F.gauge(q.rock.x, q.rock.y, q.rock.r + 14, q.ten, Math.min(1, q.k));
+    if (!hudOff) for (const a of aims) {
       const s = proj(a.p); if (!(s[2] > 0.3)) continue;
       if (a.T) {
         F.reticle(s[0], s[1], 0.85 * rockA, 10);
@@ -2985,6 +2981,20 @@ function cardFacts(list, all) {
   $('cFacts').innerHTML = li(all ? list : list.slice(0, 1)); $('cFacts').classList.toggle('lead', !all);
   $('cFacts2').innerHTML = all ? '' : li(list.slice(1)); $('cMore').hidden = all || list.length < 2; $('cMore').open = false;
 }
+// a card that comes up while the interface is put away waits until it is back
+const heldUp = { card: false, away: false, rare: false }, heldRares = [];
+function openCard() {
+  if (hudOff) { heldUp.card = true; return; }
+  $('card').hidden = false; $('card').scrollTop = 0;
+  fitText($('cName'));
+  $('cGo').focus({ preventScroll: true });
+}
+function showHeld() {
+  if (heldUp.card) { heldUp.card = false; openCard(); }
+  for (const id of ['away', 'rare']) if (heldUp[id]) { heldUp[id] = false; $(id).hidden = false; }
+  nextRare();
+}
+function nextRare() { if (heldRares.length && $('rare').hidden && $('card').hidden) showRare(...heldRares.shift()); }
 const cardData = rows => { $('cData').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(''); };
 function showCard(id, tr) {
   const b = BODIES[id], au = auOf(id);
@@ -2997,10 +3007,7 @@ function showCard(id, tr) {
   cardData([['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], b.R ? ['Diameter', nf(b.R * 2, 0) + ' km'] : ['Voyager 1', 'Aug 2012']]);
   $('cGo').textContent = id === 'heliopausa' ? 'See the end' : 'Continue';
   $('cView').hidden = !canView(id);
-  $('card').hidden = false;
-  $('card').scrollTop = 0;
-  fitText($('cName'));
-  $('cGo').focus({ preventScroll: true });
+  openCard();
 }
 function showCard2(id, tr) {
   const b = BODIES[id], age = Math.floor(ageNow()), w = WORLD[id];
@@ -3012,18 +3019,16 @@ function showCard2(id, tr) {
   cardData([['From the Sun', fLy(b.ly)], b.star && !b.deep ? ['Star', b.star.name] : w.rows[0], ['On Earth', earthYear()]]);
   $('cGo').textContent = id === 'andromeda' ? 'See the end' : 'Continue';
   $('cView').hidden = !canView(id);
-  $('card').hidden = false; $('card').scrollTop = 0;
-  fitText($('cName'));
-  $('cGo').focus({ preventScroll: true });
+  openCard();
 }
 $('cGo').onclick = () => {
   $('card').hidden = true; sfx.tap();
   if ((S.loc === 'heliopausa' || S.loc === 'andromeda') && !$('card').dataset.end) { $('card').dataset.end = 1; if (S.loc === 'andromeda') showFinale(); else showEnd(); return; }
   if (S.loc === 'heliopausa' && $('card').dataset.end && !S.hints.vol2) { delete $('card').dataset.end; S.hints.vol2 = 1; hint('Volume II is open: new engines and shields in the hangar, and the stars on the map.', 9000); updateHUD(true); return; }
   delete $('card').dataset.end;
-  if (!S.hints.planet && LOOK[S.loc]) { S.hints.planet = 1; hint('Tap a planet to see it up close. The book button opens your catalogue.', 7000); }
+  if (!S.hints.planet && LOOK[S.loc]) { S.hints.planet = 1; hint('The menu has your catalogue: every world and stone you have met is in it.', 7000); }
   else if (canGoSomewhere()) hint('Open the map to choose your next destination.', 5000);
-  updateHUD(true);
+  updateHUD(true); nextRare();
 };
 function showEnd() {
   const age = S.age + S.days / 365.25;
@@ -3094,7 +3099,7 @@ function resetRun() {
   closeSheets(); closeHangar(true); hint(''); menu(false);
   if (G) G.clearRocks();
   rocks = []; tethers = []; parts = []; sdust = []; aims = []; edgeMarks = [];
-  endStreak(true); hazT = 60; renderGoals();
+  endStreak(); hazT = 60; renderGoals();
   Object.assign(storm, { phase: null, next: 75 + rnd() * 35 }); renderStorm();
   document.body.classList.remove('travel');
   $('ui').classList.add('off');
@@ -3193,6 +3198,7 @@ function paintSpec(cv, p, got, rr) {
   drawSpec(c, p, w / 2, h / 2, rr || Math.min(w, h) * 0.27, got);
 }
 function showRare(p, how, val, haul) {
+  if (hudOff) { heldRares.push([p, how, val, haul]); play('upgrade'); return; }
   $('rKick').textContent = `New specimen · No. ${NNN(p.n)} / 100`;
   $('rName').textContent = p.name;
   $('rTier').textContent = TIERS[p.tier].name; $('rTier').className = 'tier ' + p.tier;
@@ -3207,7 +3213,7 @@ function showRare(p, how, val, haul) {
   play('upgrade');
   if (famDone(p.fam)) toast('Family complete · ' + FAMILIES[p.fam][0] + ' · ' + BONUS[p.fam]);
 }
-$('rGo').onclick = () => { $('rare').hidden = true; sfx.tap(); updateHUD(true); };
+$('rGo').onclick = () => { $('rare').hidden = true; sfx.tap(); updateHUD(true); nextRare(); };
 
 // ---------- catalogue ----------
 const cat = { tab: 'types', type: 'C', fam: 0, n: 1, world: 'terra', all: false };
@@ -3567,7 +3573,8 @@ function setHud(off) {
   hudOff = off;
   document.body.classList.toggle('nohud', off); $('viewer').classList.toggle('nohud', off);
   for (const id of ['bHud', 'vHud']) { const b = $(id); b.setAttribute('aria-pressed', off); b.setAttribute('aria-label', off ? 'Show the interface' : 'Hide the interface'); b.title = (off ? 'Show' : 'Hide') + ' the interface (H)'; }
-  if (off) { closeSheets(); hint(''); menu(false); }
+  if (off) { closeSheets(); closeHangar(); hint(''); menu(false); edgeMarks = []; for (const id in heldUp) if (!$(id).hidden) { $(id).hidden = true; heldUp[id] = true; } }
+  else showHeld();
   sfx.tap();
 }
 $('bHud').onclick = e => { e.stopPropagation(); setHud(!hudOff); };
@@ -3939,7 +3946,7 @@ function offline() {
 // a note on what the machines made while you were away
 function showAway(secs, made) {
   $('awT').textContent = fWait(secs * 1000); $('awM').textContent = '+' + fT(made);
-  $('awX').textContent = ''; $('away').hidden = false;
+  $('awX').textContent = ''; if (hudOff) heldUp.away = true; else $('away').hidden = false;
 }
 function awayExtra(n, tot) { $('awX').textContent = plur(n, 'automatic capture') + ' · +' + fT(tot.metal) + ' · +' + fT(tot.ice) + ' ice'; }
 $('awOk').onclick = () => { $('away').hidden = true; sfx.tap(); };
