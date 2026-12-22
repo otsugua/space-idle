@@ -1,5 +1,5 @@
 // Renderizador WebGL: céu, estrelas, Sol e corpos com mapas procedimentais gerados na GPU.
-import { VS_QUAD, PACK_FS, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS, WARP_VS, WARP_FS } from './shaders.js';
+import { VS_QUAD, PACK_FS, NOISE, GEN_COMMON, GEN_MAIN, BODY_GLSL, SKY_LIB, SKY_FS, SKY_DRAW_FS, STAR_VS, STAR_FS, SUN_FS, BODY_FS, PRINT_FS, REL_GLSL, DEEP_FS, BRIGHT_FS, BLUR_FS, TRAIL_VS, TRAIL_FS, WARP_VS, WARP_FS } from './shaders.js';
 import { HOLE_FS, HOLE_MIX_FS, HOLE_FS2, HOLE_MIX_FS2 } from './hole.js';
 import { EARTH_MASK } from './earthmask.js';
 import { brightStars, N_BRIGHT, EXTRA, skyOfGal } from './catalog.js';
@@ -90,7 +90,7 @@ export function createGL(canvas) {
   const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   const TEXW = maxTex >= 2048 ? 2048 : 1024;
 
-  let quad, progs = {}, genProgs = {}, sky = null, stars = null, mask = null, maskReady = false;
+  let quad, progs = {}, genProgs = {}, sky = null, stars = null, skies = [], sky2 = null, mask = null, maskReady = false;
   let scene = null, plan = null; // sky layer and planet layer
   const bodies = new Map(); // id -> {tex, aux, w, h, row, done, used}
   const queue = [];
@@ -144,6 +144,19 @@ export function createGL(canvas) {
     gl.enableVertexAttribArray(pr.a); gl.vertexAttribPointer(pr.a, 2, gl.FLOAT, false, 0, 0);
   }
 
+  function newSky(prog) {
+    const sw = Math.min(2048, maxTex), k = { prog, tex: tex(sw, sw / 2), w: sw, h: sw / 2, row: 0, done: false, stars, trails };
+    k.fbo = fboFor(k.tex); return k;
+  }
+  // which sky is drawn: 0 the real one, 1 a pack's own (sky2: how it is painted and its stars), made when it is first needed
+  let skyWant = 0;
+  function useSky(n) {
+    skyWant = n = n && sky2 ? 1 : 0;
+    if (lost || sky === skies[n]) return;
+    if (!skies[n]) { buildStars(sky2.stars(kelvinRGB)); skies[n] = newSky(program(VS_QUAD, NOISE + SKY_LIB + sky2.fs)); }
+    sky = skies[n]; stars = sky.stars; trails = sky.trails;
+  }
+
   function init() {
     quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), gl.STATIC_DRAW);
@@ -161,18 +174,16 @@ export function createGL(canvas) {
     { const wp = gl.createProgram(); gl.attachShader(wp, compile(gl.VERTEX_SHADER, WARP_VS)); gl.attachShader(wp, compile(gl.FRAGMENT_SHADER, PREC + WARP_FS)); gl.linkProgram(wp);
       progs.warp = { p: wp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uCam', 'uVel', 'uK', 'uT', 'uGain', 'uDpr'].map(k => [k, gl.getUniformLocation(wp, k)])),
         aP: gl.getAttribLocation(wp, 'aP'), aK: gl.getAttribLocation(wp, 'aK') }; }
-    scene = null; plan = null;
+    scene = null; plan = null; warp = null;
     const sp = gl.createProgram();
     gl.attachShader(sp, compile(gl.VERTEX_SHADER, STAR_VS)); gl.attachShader(sp, compile(gl.FRAGMENT_SHADER, PREC + STAR_FS));
     gl.linkProgram(sp);
     progs.star = { p: sp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uHere', 'uSpk', 'uSpkS'].map(k => [k, gl.getUniformLocation(sp, k)])),
       aPos: gl.getAttribLocation(sp, 'aPos'), aSize: gl.getAttribLocation(sp, 'aSize'), aMag: gl.getAttribLocation(sp, 'aMag'), aCol: gl.getAttribLocation(sp, 'aCol') };
     genProgs = {};
-    // céu: 2048x1024, gerado aos poucos
-    const sw = Math.min(2048, maxTex);
-    sky = { tex: tex(sw, sw / 2), w: sw, h: sw / 2, row: 0, done: false };
-    sky.fbo = fboFor(sky.tex);
-    buildStars();
+    // the sky: 2048x1024, painted a few rows at a time
+    skies = []; buildStars(); skies[0] = newSky(progs.skyGen);
+    sky = skies[0];
     mask = gl.createTexture(); maskReady = false;
     const img = new Image();
     img.onload = () => {
@@ -192,12 +203,15 @@ export function createGL(canvas) {
   // faint unresolved stars along the Milky Way. Each: position (ly) and the distance its magnitude is given at
   // (0 for the faint ones, which are too far to move), a size and colour given outright (faint ones) or worked out
   // from the magnitude in the shader (real ones), and the magnitude.
-  function buildStars() {
+  // own: a pack's stars instead, already in that form
+  function buildStars(own) {
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const gauss = () => { let u = 0, v = 0; while (u === 0) u = rnd(); v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
     const data = [];
     const push = (x, y, z, w, size, mag, col) => data.push(x, y, z, w, size, mag, col[0], col[1], col[2]);
+    let nTrail = N_BRIGHT, nBase;
+    if (own) { for (const q of own.bright) push(...q); nTrail = nBase = data.length / 9; for (const q of own.faint) push(...q); } else {
     const B = brightStars();
     for (let i = 0; i < N_BRIGHT; i++) {
       const o = i * 6, d = B[o + 3];
@@ -205,7 +219,7 @@ export function createGL(canvas) {
     }
     push(0, 0, 0, 32.616, 0, 4.83, kelvinRGB(5772));        // the Sun: magnitude 4.83 from 10 parsecs
     for (const e of EXTRA) { const v = skyOfGal(e.l, e.b); push(v[0] * e.ly, v[1] * e.ly, v[2] * e.ly, e.ly, 0, e.V, kelvinRGB(e.K)); }
-    const nBase = data.length / 9;
+    nBase = data.length / 9;
     const temps = [[3400, 0.28], [4500, 0.26], [5700, 0.2], [6700, 0.12], [9000, 0.09], [15000, 0.05]];
     // faint unresolved stars, crowded along the Milky Way and towards its centre: shown with the finer sky
     for (let i = 0; i < 16000; i++) {
@@ -220,16 +234,18 @@ export function createGL(canvas) {
       const m = Math.pow(rnd(), 3);
       push(v[0], v[1], v[2], 0, 1.2 + m * 1.2, 0, kelvinRGB(T).map(x => x * (0.16 + m * 0.7)));
     }
+    }
     stars = { buf: gl.createBuffer(), n: data.length / 9, nBase };
     gl.bindBuffer(gl.ARRAY_BUFFER, stars.buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
     // trails: the brightest 2000 stars, the Sun and the extra nearby stars, each a ribbon of SEG segments
-    const SEG = 6, pick = [...Array(N_BRIGHT).keys()];
-    for (let i = N_BRIGHT; i < nBase; i++) pick.push(i);
+    const SEG = 6, pick = [...Array(nTrail).keys()];
+    for (let i = nTrail; i < nBase; i++) pick.push(i);
     const tv = new Float32Array(pick.length * SEG * 6 * 11); let o = 0;
     for (const i of pick) for (let sg = 0; sg < SEG; sg++) for (let cn = 0; cn < 6; cn++) { for (let k = 0; k < 9; k++) tv[o++] = data[i * 9 + k]; tv[o++] = sg; tv[o++] = cn; }
     trails = { buf: gl.createBuffer(), n: pick.length * SEG * 6, seg: SEG };
     gl.bindBuffer(gl.ARRAY_BUFFER, trails.buf); gl.bufferData(gl.ARRAY_BUFFER, tv, gl.STATIC_DRAW);
+    if (warp) return;
     // the light tunnel's specks: across the tube, round it, along it and a random number; 6 corners each
     const NW = 3600, wv = new Float32Array(NW * 6 * 5); o = 0;
     for (let i = 0; i < NW; i++) {
@@ -339,7 +355,7 @@ export function createGL(canvas) {
     gl.disable(gl.BLEND);
     gl.enable(gl.SCISSOR_TEST);
     if (!sky.done) {
-      const pr = progs.skyGen; useQuad(pr);
+      const pr = sky.prog; useQuad(pr);
       gl.bindFramebuffer(gl.FRAMEBUFFER, sky.fbo); gl.viewport(0, 0, sky.w, sky.h);
       gl.uniform2f(pr.u.uRes, sky.w, sky.h); gl.uniform4f(pr.u.uRect, 0, 0, sky.w, sky.h); gl.uniform1f(pr.u.uGrain, skyM > 0 ? (art.mode >= 2 ? 0.035 : 0.1) : 1);
       const rows = Math.min(sky.h - sky.row, 32);
@@ -726,7 +742,7 @@ export function createGL(canvas) {
 
   canvas.addEventListener('webglcontextlost', ev => { ev.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => {
-    lost = false; bodies.clear(); queue.length = 0; packs.length = 0; progs = {}; scene = null; holeP = null; DB = null; DB_TRIED = false; atlas = null; lensH = null; lensF = null; init(); resize(W, H, dpr);
+    lost = false; bodies.clear(); queue.length = 0; packs.length = 0; progs = {}; scene = null; holeP = null; DB = null; DB_TRIED = false; atlas = null; lensH = null; lensF = null; sky = null; init(); useSky(skyWant); resize(W, H, dpr);
   });
 
   init();
@@ -736,7 +752,8 @@ export function createGL(canvas) {
     setHD: on => { hdOn = on; }, maps: () => [...bodies.values()].map(e => [e.key, e.w, e.photo, e.done]),
     holeOK, atlasBegin, atlasFace, atlasStore, atlasEnd, drawHole, holeInfo: () => hInfo,
     size: () => [W, H], skyDone: () => !!(sky && sky.done),
-    setSky: n => { if ((n > 0) !== (skyM > 0) && sky) { sky.row = 0; sky.done = false; } skyM = n; },
+    setSky: n => { if ((n > 0) !== (skyM > 0)) for (const k of skies) if (k) { k.row = 0; k.done = false; } skyM = n; },
+    addSky: o => { sky2 = o; }, useSky, skyNow: () => sky === skies[0] ? 0 : 1,
     setMotion: (v, b) => { mot = { v, b: Math.min(0.995, Math.max(0, b)) }; },
     // where the sky is seen from; stars nearer than this (light-years) are the one you are at, drawn as the Sun
     setObs: (p, near) => { obs = p; here = near || HERE; },

@@ -18,10 +18,10 @@ import './cabin.js';
 import { createMap3D, setMapPal } from './map3d.js';
 import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
-// an optional pack of extra worlds (pack.js): the game does without it when the file isn't there
+// an optional pack of extra worlds (pack.js), a galaxy of its own: the game does without it when the file isn't there
 const PACK = await import('./pack.js').then(m => m.default, () => null);
 if (PACK) PACK.install({ BODIES, WORLD, REGIONS, LOOK, BODY_COLOR, BODY_GLSL });
-// its worlds, nearest first; a few circle a giant planet that hangs in their sky
+// its worlds; a few circle a giant planet that hangs in their sky
 const XT = PACK ? PACK.ids : [], inX = id => XT.includes(id);
 const parentOf = id => { const b = BODIES[id]; return b.kind === 'moon' || (b.film && b.parent) ? b.parent : null; };
 
@@ -37,6 +37,7 @@ const nm = id => (BODIES[id].the ? 'the ' : '') + BODIES[id].name;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad2 = n => String(n).padStart(2, '0');
 const KEY = 'heliopausa-v1';
+const SHEETS = ['sheetMap', 'sheetMsg', 'sheetSet', 'sheetRadio', 'sheetPacks'];   // the side panels
 const COSTK = { metal: 1, rare: 1, ice: 1 };
 
 // ---------- formatting (en-GB) ----------
@@ -72,7 +73,9 @@ const fresh = () => ({
   // the machines on board (count of each), everything ever produced, the legacy bonus (%) and the outposts left behind
   mods: {}, life: 0, legacy: 0, outposts: [], gfx: 'auto',
   // seconds played with the game open: this mission, and all missions together
-  played: 0, playedAll: 0
+  played: 0, playedAll: 0,
+  // the place you left in each world pack you are not in now (goPack)
+  park: {}
 });
 let S = fresh();
 // Older saves had 8 levels per system and a crew to keep alive: map them onto the new 20 levels
@@ -105,10 +108,18 @@ function load(d) {
   // a save from a copy with other worlds: those this one doesn't have are kept aside, and you are back at the last one it knows
   const seenAll = [...new Set([...o.visited, ...(s.elsewhere || [])])], has = id => !!BODIES[id];
   o.visited = seenAll.filter(has); o.elsewhere = seenAll.filter(id => !has(id));
+  o.park = { ...(s.park || {}) };
   if (o.trip && !(has(o.trip.from) && has(o.trip.to))) { o.loc = o.trip.from; o.trip = null; }
-  if (!has(o.loc)) { o.loc = o.vol2 ? 'heliopausa' : 'terra'; o.obsFix = null; }
+  // an earlier pack stood among the real stars: a trip to or from one of its worlds ends where it still makes sense
+  if (o.trip && !o.trip.jump && (inX(o.trip.from) || inX(o.trip.to))) { o.loc = inX(o.trip.from) ? o.trip.to : o.trip.from; o.trip = null; }
+  if (!has(o.loc)) {
+    const q = o.park.real, ok = q && has(q.loc) && (!q.trip || (has(q.trip.from) && has(q.trip.to))); delete o.park.real;
+    Object.assign(o, ok ? unpark(q) : { loc: o.vol2 ? 'heliopausa' : 'terra', trip: null, obsFix: null });
+  }
   return o;
 }
+// a place kept aside: a trip under way waits with it, and goes on from the same point
+const unpark = q => ({ loc: q.loc, trip: q.trip ? { ...q.trip, t0: Date.now() - (q.run || 0) } : null, skyM: q.skyM || null, obsFix: q.obsFix || null });
 function save(force) { S.t = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } cloudPush(force === true || (force && force.type === 'pagehide')); }
 
 // ---------- the save in your account (the artifact's database) ----------
@@ -177,7 +188,7 @@ const play = (k, quiet) => { sfx[k](); if (!quiet && HAPT[k]) buzz(HAPT[k]); };
 // ---------- scene: sky and planets (gl), the ship and the rocks in 3D (g3), 2D marks over them (fg) ----------
 const glc = $('gl'), fgc = $('fg'), g3c = $('g3');
 let R = null, G = null;
-try { R = createGL(glc); } catch (e) { console.error(e); }
+try { R = createGL(glc); if (PACK) R.addSky(PACK.sky); } catch (e) { console.error(e); }
 try { G = create3D(g3c); } catch (e) { console.error(e); }
 // the 3D chart: the Sun's worlds on their real orbits, the nearby stars and the Milky Way (?map3d=0 turns it off, 2 shows gravity wells)
 const MAP_Q = new URLSearchParams(location.search).get('map3d'), MAP3D = MAP_Q == null ? 1 : +MAP_Q;
@@ -185,12 +196,13 @@ let MAP = null;
 if (MAP3D && G && R) { try { MAP = createMap3D(G, R); } catch (e) { console.error(e); MAP = null; } }
 if (MAP) { const ml = document.createElement('div'); ml.id = 'mapLab'; document.body.appendChild(ml); MAP.mount(ml);
   const bar = document.createElement('div'); bar.id = 'mapBar';
-  bar.innerHTML = '<button data-s="sun">Solar System</button><button data-s="stars">Nearby stars</button><button data-s="gal">Milky Way</button>' + (PACK ? `<button data-s="extra">${PACK.tab}</button>` : '') + '<span>Drag to turn · pinch to zoom · tap a world</span>';
+  bar.innerHTML = '<button data-s="sun">Solar System</button><button data-s="stars">Nearby stars</button><button data-s="gal">Milky Way</button>' + (PACK ? `<button data-s="pack">${PACK.tab}</button><button id="mPacks">World packs</button>` : '') + '<span>Drag to turn · pinch to zoom · tap a world</span>';
   document.body.appendChild(bar);
-  bar.querySelectorAll('button').forEach(b => b.onclick = () => { MAP.view.scale = b.dataset.s; buzz(8); mapBuild(); mapFocus(sel && scaleOf(sel) === b.dataset.s ? sel : mapHere(), true); renderMapCard(); }); }
+  if ($('mPacks')) $('mPacks').onclick = () => toggleSheet('sheetPacks', renderPacks);
+  bar.querySelectorAll('button[data-s]').forEach(b => b.onclick = () => { MAP.view.scale = b.dataset.s; buzz(8); mapBuild(); mapFocus(sel && scaleOf(sel) === b.dataset.s ? sel : mapHere(), true); renderMapCard(); }); }
 function mapState() {
   const c = sel && !BODIES[sel].v2 ? check(sel) : null, o = c && c.opts[0];
-  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, extra: XT, here: S.trip ? null : S.loc, sel, route: !!(sel && unlocked(sel) && !S.trip), days: o ? o.days : 0,
+  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, pack: XT, chart: PACK && PACK.chart, here: S.trip ? null : S.loc, sel, route: !!(sel && unlocked(sel) && !S.trip), days: o ? o.days : 0,
     arrTxt: o ? fDate(S.born + (S.days + o.days) * 864e5) + ' · ' + fDays(o.days) : '' };
 }
 // where the chart's camera starts at each scale, and how near or far it can go
@@ -198,14 +210,14 @@ const MAPV = {
   sun: { az: -2.05, el: 0.6, dist: 25, t: [0.5, 0, 1.5], min: 3, max: 60 },
   stars: { az: -1.2, el: 0.5, dist: 34, t: [0, 0, 0], min: 6, max: 110 },
   gal: { az: 0.35, el: 0.8, dist: 56, t: [-1, 0, 1], min: 10, max: 150 },  // turned so Andromeda shows above the Sun
-  extra: { az: -2.09, el: 0.55, dist: 38, t: [0, 0, 0], min: 5, max: 90 }
+  pack: { az: 1.5, el: 0.86, dist: 50, t: [0.6, 0, 1], min: 6, max: 90 }
 };
 function mapBuild() {
   if (!MAP) return; MAP.view.style = MAP3D;
   const v = MAP.view;
   if (v.was !== v.scale) { const d = MAPV[v.scale]; Object.assign(v, { az: d.az, el: d.el, dist: d.dist * mapK(), was: v.scale }); v.target.set(...d.t); }
   MAP.build(mapState());
-  document.querySelectorAll('#mapBar button').forEach(b => b.classList.toggle('on', b.dataset.s === MAP.view.scale));
+  document.querySelectorAll('#mapBar button[data-s]').forEach(b => { b.classList.toggle('on', b.dataset.s === MAP.view.scale); b.hidden = (b.dataset.s === 'pack') !== inP(); });
 }
 // graphics: 'auto' starts cinematic and steps down by itself on a slow device (the level it settles on is remembered);
 // a ?gfx= in the address forces one level, for tests
@@ -303,7 +315,7 @@ const SKYAT = {
   tita: [2, -7, 80], encelado: [280, -30, 30], urano: [103, 13, -36], miranda: [303, -36, 0], neptuno: [265, -9, -22], tritao: [70, 5, 66],
   plutao: [12, -16, 36], sol: [90, 60, 0], heliopausa: [16, 9, 22]
 };
-if (PACK) Object.assign(VIEW, PACK.view);
+if (PACK) { Object.assign(VIEW, PACK.view); Object.assign(SKYAT, PACK.sky.at); }
 const comp = () => ({ ship: [W * 0.5, H * (W < H ? 0.44 : 0.47)] });
 // how large a world stands ahead of the ship in its orbit: its radius on the screen of the first view
 const orbitR = id => VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (parentOf(id) ? 0.3 : 0.36);
@@ -323,8 +335,8 @@ function flightEnv() {
     body: id => memo[id] != null ? memo[id] : memo[id] = LOOK[id] && VIEW[id] ? angR(orbitR(id), off, focal()) : 0,
     // a planet seen from its moon: 1.9 times its true size, so that even the Earth from the Moon is a disc and not a dot
     parentR: m => { const P = BODIES[BODIES[m].parent]; return clamp(1.9 * Math.asin(Math.min(0.9, P.R / BODIES[m].r)), 0.012, 0.52); },
-    sky: id => M3.mul(P0C(), (isV2(id) ? S.skyM : skyBehind(id)) || M3I),
-    starSky: tr => M3.mul(P0C(), rotTo(skyW(vnorm(vsub(PX(tr.to), PX(tr.from))), skyLon()), velW()))
+    sky: id => M3.mul(P0C(), (isV2(id) && S.skyM) || skyBehind(id) || M3I),
+    starSky: tr => M3.mul(P0C(), rotTo(skyW(tr.jump ? PACK.sky.way(tr.from, tr.to) : vnorm(vsub(PX(tr.to), PX(tr.from))), skyLon()), velW()))
   };
 }
 const navNow = () => nav && nav.id === S.loc ? nav : (nav = homeNav(flightEnv(), S.loc));
@@ -347,7 +359,9 @@ const sunAU = () => (S.trip && S.trip.star) || (!S.trip && isV2(S.loc)) ? sunNow
 
 // ---------- Volume II: other stars ----------
 const isV2 = id => !!(BODIES[id] && BODIES[id].v2);
-const inV2 = () => S.trip ? !!S.trip.star : isV2(S.loc) || S.loc === 'heliopausa';
+// in the pack's galaxy, where no real distance or date applies
+const inP = () => inX(S.loc);
+const inV2 = () => inP() ? false : S.trip ? !!S.trip.star : isV2(S.loc) || S.loc === 'heliopausa';
 const starLum = st => st.rs * st.rs * Math.pow(st.teff / 5772, 4);
 const SOL = { teff: 5772, rs: 1, a: 121 };
 // a star seen from where you are: its light as if it were the Sun at some distance (au), its size in the sky (radians) and colour
@@ -362,6 +376,10 @@ function sunNow() {
   if (!S.trip) return lightOf(S.loc);
   if (!S.trip.star) { const au = auAt(tripP()); return { au, disk: 0.00465 / au, col: null }; }
   // between the stars: whichever star is brighter, the one left behind or the one ahead
+  if (S.trip.jump) {   // the nearer star of the two, falling behind or coming up
+    const p = tripP(), q = lightOf(p < 0.5 ? S.trip.from : S.trip.to), el = Math.min(p, 1 - p) * S.trip.dur / 1000, k = 1 + (el / 1.4) ** 3;
+    return { ...q, au: q.au * k, disk: q.disk / k };
+  }
   const tr = S.trip, f = tripF(), dAU = tr.pr.d * 63241;
   const end = (id, x) => {
     const b = BODIES[id], st = b.v2 ? b.star : SOL; if (!st) return null;
@@ -374,9 +392,11 @@ function sunNow() {
 // the light on the planets: warmer around red dwarfs (only partly: the eye adapts)
 const tintOf = c => c ? c.map(x => lerp(1, x, 0.55)) : null;
 // Earth's clock runs on while the ship's runs slow
-const earthDays = () => S.days + (S.ex || 0) + (S.trip ? (S.trip.star ? stateAt(S.trip.pr, tripP()).e * 365.25 : tripP() * S.trip.days) : 0);
+const earthDays = () => S.days + (S.ex || 0) + (S.trip ? (S.trip.star && !S.trip.jump ? stateAt(S.trip.pr, tripP()).e * 365.25 : tripP() * S.trip.days) : 0);
 const earthYear = (extra = 0) => fYear(S.born, earthDays() + extra);
-const betaNow = () => S.trip && S.trip.star ? stateAt(S.trip.pr, tripP()).b : 0;
+// how the sky shows the speed on a pack's jump: up a few seconds after the burn, down before the world comes up
+const jumpB = () => { const T = S.trip.dur / 1000, el = tripP() * T; return 0.9 * sstep(5, 11, el) * (1 - sstep(T - 13, T - 8, el)); };
+const betaNow = () => S.trip && S.trip.star ? (S.trip.jump ? jumpB() : stateAt(S.trip.pr, tripP()).b) : 0;
 // a second sun: where it stands, given the first, and its light. It turns with the sky like everything else
 function sun2At(id, Lm) {
   const s = BODIES[id] && BODIES[id].star2; if (!s) return null;
@@ -834,11 +854,11 @@ function renderStorm() {
   const warn = storm.phase === 'warn', left = (warn ? STORM_WARN : STORM_ON) - storm.t;
   e.classList.toggle('on', !warn);
   // out of the way while a panel is open
-  e.classList.toggle('under', ['sheetMap', 'sheetMsg', 'sheetSet', 'sheetRadio'].some(id => !$(id).hidden));
+  e.classList.toggle('under', SHEETS.some(id => !$(id).hidden));
   setTx('stK', warn ? 'Meteoroid stream ahead' : 'Meteoroid stream');
   setTx('stN', storm.s.name);
   setTx('stS', storm.s.from + '. ' + storm.s.note + '.');
-  setTx('stC', warn ? 'In ' + Math.max(1, Math.ceil(left)) + ' s · its stones pay 50% more, and chains last twice as long' : stormStage() + ' · ' + plur(storm.n, 'stone') + ' caught · ' + Math.max(0, Math.ceil(left)) + ' s');
+  setTx('stC', warn ? 'In ' + Math.max(1, Math.ceil(left)) + ' s · its stones pay 50% more, and chains last 50% longer' : stormStage() + ' · ' + plur(storm.n, 'stone') + ' caught · ' + Math.max(0, Math.ceil(left)) + ' s');
   $('stBar').style.width = clamp(left / (warn ? STORM_WARN : STORM_ON), 0, 1) * 100 + '%';
 }
 
@@ -1326,7 +1346,7 @@ let hazT = 60, lastAct = -99;
 const HAZ_T = 9;
 const hazGap = () => S.trip ? 55 + rnd() * 60 : 130 + rnd() * 110;
 const hazOn = () => rocks.find(o => o.haz && o.state === 'free');
-const sheetsShut = () => $('sheetMap').hidden && $('sheetMsg').hidden && $('sheetSet').hidden && $('sheetRadio').hidden;
+const sheetsShut = () => SHEETS.every(id => $(id).hidden);
 // with the interface put away no warning can be shown either, so none is sent
 const away = () => hudOff || modal() || hang.open || document.hidden || !$('card').hidden || !sheetsShut() || !$('confirm').hidden || !$('setup').hidden;
 const shipHit = () => ship ? Math.max(1.5, vlen(vsub(ship.box[1], ship.box[0])) * 0.3) : 2;
@@ -1602,7 +1622,7 @@ function renderMsgs() {
 }
 
 // ---------- travel ----------
-const unlocked = id => { const b = BODIES[id], by = [].concat(b.by || []); return (!b.v2 || S.vol2) && (!by.length || by.some(x => S.visited.includes(x))); };
+const unlocked = id => { const b = BODIES[id], by = [].concat(b.by || []); return inX(id) || (!b.v2 || S.vol2) && (!by.length || by.some(x => S.visited.includes(x))); };
 function check(id) {
   const pl = plan(S, S.loc, id, UPG), b = BODIES[id];
   const shieldOk = S.lv.shield >= b.rad;
@@ -1642,6 +1662,19 @@ function departStar(to) {
   if (!S.hints.rel) { S.hints.rel = 1; hint('Near the speed of light the stars crowd ahead of you, bluer, and fade behind you. Your clock runs slower than Earth\u2019s.', 9000); }
   save(); updateHUD(true);
 }
+// in a pack's galaxy you can go anywhere from anywhere: a jump takes the whole tank, and the modules and the cargo stay on board
+const tankFull = () => S.res.prop >= UPG.tank.lv[S.lv.tank - 1].cap - 0.05;
+function departJump(to) {
+  if (S.trip || !inX(to) || !inP() || to === S.loc || !tankFull()) return;
+  endStreak();
+  const T = PACK.trip, from = S.loc;
+  S.trip = { from, to, t0: Date.now(), dur: T.secs * 1000, days: T.days(from, to), kind: 'jump', star: 1, jump: 1, ly: T.ly(from, to), use: S.res.prop, nv: leaveFrom(navNow(), flightEnv()) };
+  S.res.prop = 0;
+  rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
+  closeSheets(); closeHangar(true);
+  play('depart'); fx.shake = 1.15; fx.go = t;
+  save(); updateHUD(true);
+}
 // letters waiting at another star: the latest to catch up with you left Earth years before you got here
 function queueHere(on) {
   const now = Date.now(), b = BODIES[on];
@@ -1672,12 +1705,13 @@ function depart(to, kind) {
 function arrive() {
   const tr = S.trip;
   nav = arriveNav(tr, flightEnv());   // the capture swings straight on into the orbit
-  if (tr.star) { S.skyM = M3.mul(M3.tr(P0C()), nav.K0); if (isDeep(tr.to)) S.obsFix = obsNow(); S.ex = (S.ex || 0) + tr.pr.te * 365.25 - tr.days; S.ly = (S.ly || 0) + tr.pr.d; }
+  if (tr.star) S.skyM = M3.mul(M3.tr(P0C()), nav.K0);
+  if (tr.star && !tr.jump) { if (isDeep(tr.to)) S.obsFix = obsNow(); S.ex = (S.ex || 0) + tr.pr.te * 365.25 - tr.days; S.ly = (S.ly || 0) + tr.pr.d; }
   S.days += tr.days; S.loc = tr.to; S.trip = null;
   if (!S.visited.includes(tr.to)) S.visited.push(tr.to);
   if (tr.to === 'heliopausa') S.vol2 = true;
   hazT = hazGap();
-  if (isV2(tr.to)) queueHere(tr.to); else queueFor(tr.to, auOf(tr.to));
+  if (!inX(tr.to)) { if (isV2(tr.to)) queueHere(tr.to); else queueFor(tr.to, auOf(tr.to)); }
   closeHangar(true); menu(false);
   play('arrive'); hint(''); fx.come = t; brk.at = BRAKES[UPG.eng.lv[S.lv.eng - 1].kind] && !tr.star && LOOK[tr.to] && tr.dur > 26000 ? t : -99; fx.shake = Math.max(fx.shake, 0.6);
   showCard(tr.to, tr);
@@ -1689,6 +1723,11 @@ function prefetch() {
   const ids = new Set();
   const add = id => { if (LOOK[id]) ids.add(id); if (parentOf(id)) ids.add(parentOf(id)); (BODIES[id].moonIds || []).forEach(m => ids.add(m)); };
   add(S.loc); if (S.trip) add(S.trip.to);
+  if (inP()) {
+    [...ids].forEach((id, i) => R.want(id, i < 2)); pinShown();
+    if (MAP && !prefetch.packs) { prefetch.packs = 1; setTimeout(() => XT.forEach(id => R.want(id, false, true)), 5000); }
+    return;
+  }
   ORDER.forEach(id => { if (id !== S.loc && unlocked(id) && !S.visited.includes(id)) add(id); });
   if (S.vol2) VOL2.forEach(id => { if (id !== S.loc && unlocked(id) && !S.visited.includes(id)) add(id); });
   [...ids].slice(0, 6).forEach((id, i) => R.want(id, i < 2));
@@ -2038,7 +2077,7 @@ const lookAlong = d => ({ pitch: clamp(Math.asin(clamp(-d[1], -1, 1)), -1.45, 1.
 
 function skyDraw(cam, gSky, tint, gStars, beta) {
   const dp = deepNow(), sk = skyFrame(cam);
-  R.setObs(obsNow(), hereR());
+  R.setObs(obsNow());
   R.setMotion(sk(velW()), beta || 0);
   R.drawSky(cam, gSky * lerp(1, dp.kind === 1 ? 0.3 : 0, dp.g), tint);
   R.drawStars(cam, gStars * lerp(1, dp.kind === 1 ? 1.1 : 0.12, dp.g));
@@ -2052,13 +2091,12 @@ const skyFrame = cam => { const Mt = cam.M ? M3.tr(cam.M) : null; return v => Mt
 // The stars are the real ones, at their real distances (catalog.js), so the sky changes as the ship moves among them.
 // Where a place is among the stars (light-years, on the sky map): the Sun and its planets at the centre.
 const PX = id => isV2(id) ? skyOfEq(starXYZ(id)) : [0, 0, 0];
-const tripF = () => { const tr = S.trip; return tr.pr.d > 0 ? clamp(distAt(tr.pr, tripP()) / tr.pr.d, 0, 1) : 1; };
+const tripF = () => { const tr = S.trip; return tr.jump ? tripP() : tr.pr.d > 0 ? clamp(distAt(tr.pr, tripP()) / tr.pr.d, 0, 1) : 1; };
 // Thousands of light-years out, the catalogue's stars are all far behind; the ones around you would be others,
 // so on the way to the galaxies the stars stop moving after the first 40 light-years and stand in for them.
-const isDeep = id => !!(BODIES[id] && (BODIES[id].deep || (BODIES[id].film && BODIES[id].ly > 150)));
-// catalogues disagree a little about distances: near a pack's world its own star may be up to a light-year off
-const hereR = () => !S.trip && BODIES[S.loc].film ? 1 : 0;
+const isDeep = id => !!(BODIES[id] && BODIES[id].deep);
 function obsNow() {
+  if (inP()) return [0, 0, 0];
   if (!S.trip) return isDeep(S.loc) ? S.obsFix || [0, 0, 0] : PX(S.loc);
   if (!S.trip.star) return [0, 0, 0];
   const tr = S.trip, a = PX(tr.from), b = PX(tr.to), f = tripF();
@@ -2102,14 +2140,14 @@ function compSun() {
   return Math.max(1 - sstep(0, 2.5, el), 1 - sstep(0, 2.5, rem));
 }
 function starGlows(cam, k) {
-  if (!R || k <= 0) return;
+  if (!R || k <= 0 || R.skyNow()) return;   // not under a pack's sky: these are our own near stars
   const o = obsNow(), CM = cam.M ? M3.mul(cam.C, cam.M) : cam.C, tr = S.trip && S.trip.star ? S.trip : null;
   const ends = tr ? [PX(tr.from), PX(tr.to)] : [], cs = compSun();
   const b = betaNow(), vel = skyFrame(cam)(velW());
   glowLog.length = 0;
   for (const s of nearStars()) {
     const q = vsub(s.p, o), d = vlen(q);
-    if (d < 0.12 || (d < 1 && BODIES[S.loc].film && !S.trip)) continue;   // the star you are at: drawn as the Sun
+    if (d < 0.12) continue;   // the star you are at: drawn as the Sun
     const m = s.m + 5 * Math.log10(d / s.d0);
     if (m > -2) continue;
     let w = skyW(vsc(q, 1 / d), cam.lon), D = 1;
@@ -2147,7 +2185,7 @@ function mapSkyCam() {
   return { C: M3.mul(Rv, M3.mul(M3.tr(A), M3.tr(Wm))), lon: 0, M: null, f: MAP.cam.projectionMatrix.elements[5] * H / 2, x: W / 2 - (v.offX || 0), y: H / 2 - (v.offY || 0) };
 }
 function mapSkyDraw(cam) {
-  const gal = MAP.view.scale === 'gal';   // from outside the Milky Way there is no band across the sky, only faint far galaxies
+  const gal = MAP.view.scale === 'gal' || MAP.view.scale === 'pack';   // from outside the Milky Way there is no band across the sky, only faint far galaxies
   R.setObs([0, 0, 0]); R.setMotion([0, 0, 1], 0);
   R.drawSky(cam, gal ? 0 : 0.95, [1, 1, 1]);
   R.drawStars(cam, gal ? 0.12 : 1);
@@ -2163,6 +2201,7 @@ function drawChartWorlds() {
     R.drawBody(b.id, b.x, b.y, b.R, { spin: v.a0 + tt * 0.05 * (BODIES[b.id].spin || 1), L: Lc, B: b.B, expo: 1.0, mini, amb: 0.05 });
   }
 }
+let hop = null;   // moving to another world pack (goPack)
 function render() {
 
   const sl = sunNow(), au = sl.au;
@@ -2172,6 +2211,7 @@ function render() {
   const catOpen = !$('cat').hidden;
   const moving = view.mode === 'viewer' && view.id && (vt.dir !== 0 || vt.k < 1);
   artFrame(!!(view.id || catOpen || (MAP && !$('sheetMap').hidden)));   // no light tunnel behind the chart
+  if (R && !R.isLost()) R.useSky(inX(view.id || S.loc) ? 1 : 0);   // each galaxy has its own sky
   if ((view.id || catOpen) && !moving) {
     // catalogue and viewer: the sky, the Sun and the chosen world, seen by a camera that circles it
     if (G) G.hide();
@@ -2184,7 +2224,7 @@ function render() {
         // a black hole is looked at through a long lens: the zoom changes the lens, not the size of a globe
         const cam = { C, lon: view.lon, M: skyMat(), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
         if (hv) { skyDraw(cam, 0.9, [1, 1, 1], 0.9, 0); holeView(cam, C, view.id); R.finish(0); $('vMsg').hidden = true; F.clear(); return; }
-        R.setObs(obsNow(), hereR()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
+        R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
         const Lv = M3.mv(M3.tr(V), VIEW_L), vl = lightOf(view.id), sa = vl.au;
         if (view.id === 'sol') { const r = view.R * view.zoom; R.drawSun(view.x, view.y, 1, r * 0.4, 0.16, [1, 0.42, 0.1]); }
@@ -2206,7 +2246,7 @@ function render() {
   const e = moving ? ease(vt.k) : 0;
   const mapOpen = !!(MAP && !$('sheetMap').hidden);
   if (R && !R.isLost()) {
-    R.pump(S.started ? 48 : 256);
+    R.pump(S.started && !hop ? 48 : 256);
     R.begin();
     // while moving to or from the viewer, e goes from 0 (game) to 1 (viewer)
     const tint = [lerp(1.04, 0.9, lg), lerp(0.98, 0.96, lg), lerp(0.92, 1.1, lg)].map(x => lerp(x, 1, e));
@@ -2398,8 +2438,9 @@ function frame(now) {
   if (S.started && !document.hidden && raw > 0) { const d = Math.min(1, raw); S.played = (S.played || 0) + d; S.playedAll = (S.playedAll || 0) + d; }
   if (!$('sheetSet').hidden && Math.floor(S.played / 60) !== playShown) showPlayed();
   try { if (!held) { update(dt); render(); } } catch (e) { console.error(e); }
+  hopStep();
   // keep the frame rate up: render the planets at a lower resolution if frames are slow
-  slow = dt > 0.03 ? slow + dt : Math.max(0, slow - dt * 0.5);
+  slow = hop ? 0 : dt > 0.03 ? slow + dt : Math.max(0, slow - dt * 0.5);   // painting a new sky behind the veil is not a slow game
   // beside a black hole: frames that stay quick for a while earn the finer level back (a few times a session at most)
   if (t - holeSeen < 0.5 && raw > 0) {
     holeFast = raw < 0.0185 ? holeFast + raw : Math.max(0, holeFast - raw * 2);
@@ -2420,7 +2461,7 @@ function frame(now) {
 }
 
 // ---------- interface ----------
-function closeSheets() { $('sheetMap').hidden = true; $('sheetMsg').hidden = true; $('sheetSet').hidden = true; $('sheetRadio').hidden = true; sel = null; }
+function closeSheets() { SHEETS.forEach(id => ($(id).hidden = true)); sel = null; }
 let hintTimer = 0;
 function hint(s, ms) {
   const h = $('hint'); h.textContent = s; h.hidden = !s;
@@ -2443,7 +2484,8 @@ const anyUpgrade = () => SYSTEMS.some(canBuy);
 const anyModule = () => MODULES.some((m, i) => modSeen(i) && modCost(m) <= S.res.metal + 1e-9);
 function canGoSomewhere() {
   if (S.trip) return false;
-  if (inV2()) return [...VOL2, ...XT].some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && starCheck(id).go);
+  if (inP()) return tankFull() && XT.some(id => id !== S.loc && !S.visited.includes(id));
+  if (inV2()) return VOL2.some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && starCheck(id).go);
   return ORDER.some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && check(id).opts.some(o => o.go));
 }
 
@@ -2487,7 +2529,7 @@ function updateHUD(full) {
     const p = tripP(), tr = S.trip;
     $('hFrom').textContent = BODIES[tr.from].name; $('hTo').textContent = BODIES[tr.to].name;
     $('hDot').style.left = (p * 100) + '%'; $('hDay').style.left = (p * 100) + '%';
-    $('hDay').textContent = tr.star ? fYears(p * tr.pr.tau) + ' · Earth ' + earthYear() : tr.days >= 2 ? 'Day ' + nf(day, 0) : fDays(p * tr.days);
+    $('hDay').textContent = tr.jump ? PACK.trip.hud : tr.star ? fYears(p * tr.pr.tau) + ' · Earth ' + earthYear() : tr.days >= 2 ? 'Day ' + nf(day, 0) : fDays(p * tr.days);
   }
   if (full || !$('sheetMap').hidden || Math.random() < 0.2) $('bMap').classList.toggle('pulse', canGoSomewhere());
   if (S.started && !S.hints.ship && (anyUpgrade() || S.res.metal >= MODULES[0].cost) && $('hint').hidden && $('card').hidden && !hang.open && $('sheetMap').hidden && $('sheetMsg').hidden) hint('Something to build: open the menu ☰, then Ship.');
@@ -2500,7 +2542,7 @@ let sel = null;
 // the 3D chart: no list beside it. A tap on a world (or on a chip in the card) picks it, the camera glides to it,
 // and a small card next to it says whether you can go and how.
 function renderMap(opening) {
-  if (!MAP) { renderMapList(); return; }
+  if (!MAP) { if (inP()) renderPackCard(); else renderMapList(); return; }
   document.body.classList.add('map3d');
   const here = mapHere();
   if (opening === true || !MAP.view.set) { MAP.view.scale = scaleOf(sel || here); MAP.view.set = 1; }
@@ -2510,13 +2552,13 @@ function renderMap(opening) {
 }
 const mapHere = () => S.trip ? S.trip.to : S.loc;
 // which chart a world is on
-const scaleOf = id => { const b = BODIES[id]; return !b ? 'sun' : b.film ? 'extra' : b.deep ? 'gal' : b.v2 ? 'stars' : id === 'heliopausa' && inV2() ? 'stars' : 'sun'; };
+const scaleOf = id => { const b = BODIES[id]; return !b ? 'sun' : inX(id) ? 'pack' : b.deep ? 'gal' : b.v2 ? 'stars' : id === 'heliopausa' && inV2() ? 'stars' : 'sun'; };
 // how far back the camera stands to frame a world (and its moons)
 function mapDist(id) {
   const sc = MAP.view.scale, k = mapK();
   if (sc === 'stars') return 17 * k;
   if (sc === 'gal') return 46 * k;
-  if (sc === 'extra') return (inX(id) ? 14 : 40) * k;
+  if (sc === 'pack') return (inX(id) ? 24 : 52) * k;
   if (id === 'heliopausa') return 36 * k;
   if (id === 'sol') return 9 * k;
   const b = BODIES[id]; if (!b) return MAPV.sun.dist * k;
@@ -2552,14 +2594,43 @@ function mapSelect(id) {
 const auTxt = a => (a < 1.5 ? nf(a, 2) : nf(a, a < 10 ? 1 : 0)) + ' AU from the Sun';
 function mapChip(id, on, note, ok = true) {
   const b = BODIES[id];
-  return `<button class="mchip${on ? ' on' : ''}${ok ? '' : ' no'}" data-id="${id}">${esc(b.v2 && b.star && !b.deep && !b.film ? b.star.name : b.name.replace(/^The /, ''))}${note ? `<i>${esc(note)}</i>` : ''}</button>`;
+  return `<button class="mchip${on ? ' on' : ''}${ok ? '' : ' no'}" data-id="${id}">${esc(b.v2 && b.star && !b.deep && !inX(id) ? b.star.name : b.name.replace(/^The /, ''))}${note ? `<i>${esc(note)}</i>` : ''}</button>`;
+}
+const mapKickOf = (fid, here) => S.trip && fid === here ? 'Where you are going' : fid === here ? 'You are here' : S.visited.includes(fid) ? 'Visited' : unlocked(fid) ? 'Destination' : 'Not yet';
+// a pack's world on its own chart: a jump takes you anywhere
+function renderPackCard() {
+  const here = mapHere(), fid = sel || here, b = BODIES[fid], T = PACK.trip;
+  $('mapKick').textContent = mapKickOf(fid, here); $('mapTitle').textContent = b.name;
+  let h = `<p class="msub">${esc(b.sub)}</p>`;
+  if (S.trip) h += `<p class="note">${fid === here ? esc(T.name) + ' from ' + esc(nm(S.trip.from)) + '.' : 'You can plan the next trip when you arrive.'}</p>`;
+  else if (fid !== here) {
+    const ok = tankFull();
+    h += `<div class="opts"><button class="opt" data-k="jump" ${ok ? '' : 'disabled'}><span class="oh"><span>${esc(T.name)}</span></span>
+      <span>About a minute · the whole tank</span><span class="soft">${esc(T.why)}</span>${ok ? '' : '<span class="bad">' + WHY2.fill + '</span>'}</button></div>`;
+    if (!ok) h += `<p class="warn">You have ${fT(S.res.prop)} of ${UPG.tank.lv[S.lv.tank - 1].cap} t. Collect ice.</p>`;
+  }
+  h += '<dl class="mfacts">' + b.rows.map(r => `<div><dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd></div>`).join('') + '</dl>';
+  h += `<p class="note">${esc(b.facts[0])}</p>` + (canView(fid) ? '<div class="mchips" style="margin-top:10px"><button class="mchip" id="mView">View in 3D</button></div>' : '');
+  if (fid === here && !S.trip) h += '<p class="mhd">Where next · tap a world</p><div class="mchips">' + XT.filter(id => id !== S.loc).map(id => mapChip(id, false, S.visited.includes(id) ? '✓' : '', true)).join('') + '</div>';
+  if (fid !== here) h += `<div class="mchips"><button class="mchip back" data-id="${here}">← ${esc(BODIES[here].name)}</button></div>`;
+  h += `<details class="about"><summary>Where does this map come from?</summary><p>${esc(PACK.mapNote)}</p></details>`;
+  fillMapCard(h, fid);
+}
+function fillMapCard(h, fid) {
+  const el = $('mapList');
+  el.innerHTML = h;
+  el.querySelectorAll('.mchip[data-id]').forEach(x => x.onclick = () => { if (MAP) mapSelect(x.dataset.id); else { sel = x.dataset.id === mapHere() ? null : x.dataset.id; renderMap(); } });
+  el.querySelectorAll('.opt').forEach(x => x.onclick = () => { const to = sel, k = x.dataset.k; if (k === 'jump') departJump(to); else if (k === 'star') askDepart(() => departStar(to)); else askDepart(() => depart(to, k)); });
+  if ($('restart')) $('restart').onclick = () => askRestart();
+  if ($('mView')) $('mView').onclick = () => { cat.world = fid; cat.picked = 1; openCat('worlds'); openViewer(fid); };
 }
 function renderMapCard() {
+  if (inP()) { renderPackCard(); return; }
   const here = mapHere(), fid = sel || here, b = BODIES[fid], v2 = !!b.v2 || (fid === 'heliopausa' && inV2());
-  const vis = S.visited.includes(fid), un = unlocked(fid);
-  $('mapKick').textContent = S.trip && fid === here ? 'Where you are going' : fid === here ? 'You are here' : vis ? 'Visited' : un ? 'Destination' : 'Not yet';
+  const un = unlocked(fid);
+  $('mapKick').textContent = mapKickOf(fid, here);
   $('mapTitle').textContent = b.name;
-  let h = `<p class="msub">${esc(b.film ? b.sub + ' · ' + fLy(b.ly) : b.star && b.v2 && !b.deep ? b.star.name + ' · ' + fLy(b.ly) : b.deep ? b.sub + ' · ' + fLy(b.ly) : b.sub)}${!b.v2 && b.a && fid !== 'sol' ? ' · ' + auTxt(fid === 'heliopausa' ? 121 : helioA(fid)) : ''}</p>`;
+  let h = `<p class="msub">${esc(b.star && b.v2 && !b.deep ? b.star.name + ' · ' + fLy(b.ly) : b.deep ? b.sub + ' · ' + fLy(b.ly) : b.sub)}${!b.v2 && b.a && fid !== 'sol' ? ' · ' + auTxt(fid === 'heliopausa' ? 121 : helioA(fid)) : ''}</p>`;
   const age = ageNow();
   if (S.trip) {
     const tr = S.trip;
@@ -2568,19 +2639,17 @@ function renderMapCard() {
       : `<p class="note">Arrival ${fDate(S.born + (S.days + tr.days) * 864e5)}, at ${nf(Math.floor(S.age + (S.days + tr.days) / 365.25), 0)} years old.</p>`;
     else h += `<p class="note">You can plan the next trip when you arrive.</p>`;
   } else if (fid === here) {
-    const dests = (v2 ? VOL2 : ORDER).filter(id => id !== S.loc && unlocked(id)), films = XT.filter(id => id !== S.loc);
+    const dests = (v2 ? VOL2 : ORDER).filter(id => id !== S.loc && unlocked(id));
     if (S.loc === 'andromeda' || (!S.vol2 && S.loc === 'heliopausa')) {
       h += `<p class="note">${S.loc === 'andromeda' ? 'This is as far as the journey goes.' : 'You have reached the heliopause, where the Sun\u2019s wind ends. Beyond here lies interstellar space.'}</p>`;
       h += `<p><button class="ghost danger" id="restart">Start a new mission</button></p>`;
     }
-    const onX = MAP && MAP.view.scale === 'extra', chip2 = id => { const c = starCheck(id); return mapChip(id, false, c.go ? fYears(c.pr.tau) : '', c.go); };
-    const hX = films.length && (v2 || onX) ? `<p class="mhd">${esc(PACK.group)} · tap one</p><div class="mchips">` + films.map(id => unlocked(id) && v2 ? chip2(id) : mapChip(id, false, '', false)).join('') + '</div>' : '';
-    if (onX) h += hX;
+    const chip2 = id => { const c = starCheck(id); return mapChip(id, false, c.go ? fYears(c.pr.tau) : '', c.go); };
     if (dests.length) {
       h += `<p class="mhd">Where next · tap a world</p><div class="mchips">` + dests.map(id => {
         if (v2) return chip2(id);
         const c = check(id), o = c.opts.find(x => x.go); return mapChip(id, false, o ? fDays(o.days) : '', !!o);
-      }).join('') + '</div>' + (onX ? '' : hX);
+      }).join('') + '</div>';
     } else if (S.loc !== 'andromeda' && S.loc !== 'heliopausa') h += `<p class="note">Nowhere new to go from here yet.</p>`;
   } else if (!un) {
     const by = [].concat(b.by || []);
@@ -2615,7 +2684,6 @@ function renderMapCard() {
     if (c.pl.eng.note) ws.push(c.pl.eng.note);
     h += ws.map(x => `<p class="warn">${x}</p>`).join('');
   }
-  if (b.film) h += `<p class="note">${esc(b.star && !b.deep ? 'Stands at ' + b.star.name + '. ' : '')}${esc(b.real)}</p>` + (canView(fid) ? '<div class="mchips" style="margin-top:10px"><button class="mchip" id="mView">View in 3D</button></div>' : '');
   // the worlds of the same system, one tap away
   if (!b.v2) {
     const P = b.kind === 'moon' ? b.parent : fid, fam = [P, ...ORDER.filter(m => BODIES[m].parent === P)];
@@ -2630,12 +2698,7 @@ function renderMapCard() {
     <p>The Δv (change in velocity) of each trip comes from Hohmann transfers and patched conics, the method used in the early planning of real missions, with the real masses and orbits of every body. Propellant comes from the Tsiolkovsky rocket equation.</p>
     <p>Going to the Sun is the hardest trip of all: you have to cancel the Earth's speed round it. Parker Solar Probe needed seven flybys of Venus to get close.</p>
     <p>Time is compressed: a 259-day trip to Mars takes about 3 minutes. The chart squeezes distances and enlarges the worlds, or they would be too small to see.</p></details>`;
-  const el = $('mapList');
-  el.innerHTML = h;
-  el.querySelectorAll('.mchip[data-id]').forEach(x => x.onclick = () => mapSelect(x.dataset.id));
-  el.querySelectorAll('.opt').forEach(x => x.onclick = () => { const to = sel, k = x.dataset.k; if (k === 'star') askDepart(() => departStar(to)); else askDepart(() => depart(to, k)); });
-  if ($('restart')) $('restart').onclick = () => askRestart();
-  if ($('mView')) $('mView').onclick = () => { cat.world = fid; cat.picked = 1; openCat('worlds'); openViewer(fid); };
+  fillMapCard(h, fid);
 }
 // without WebGL: the list and the strip of the earlier map
 function renderMapList() {
@@ -2919,7 +2982,7 @@ $('mList').onclick = e => {
   hang.msel = hang.msel === r.dataset.id ? null : r.dataset.id; hang.hold = false; sfx.tap(); renderHangar(true);
 };
 // the next new place you could go, and how soon you would get there with the best route your ship can fly
-function nextDest() { if (S.trip || inV2()) return null; return ORDER.find(id => id !== S.loc && unlocked(id) && !S.visited.includes(id)) || null; }
+function nextDest() { if (S.trip || inP() || inV2()) return null; return ORDER.find(id => id !== S.loc && unlocked(id) && !S.visited.includes(id)) || null; }
 function bestDays(st, to) {
   if (st.lv.shield < BODIES[to].rad) return null;
   const ok = plan(st, S.loc, to, UPG).opts.filter(o => o.okTank);
@@ -3040,6 +3103,7 @@ function nextRare() { if (heldRares.length && $('rare').hidden && $('card').hidd
 const cardData = rows => { $('cData').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(''); };
 function showCard(id, tr) {
   const b = BODIES[id], au = auOf(id);
+  if (inX(id)) { showCardP(id, tr); return; }
   if (b.v2) { showCard2(id, tr); return; }
   $('cKick').textContent = `Arrived · day ${nf(Math.floor(S.days) + 1, 0)}`;
   $('cName').textContent = b.name;
@@ -3051,14 +3115,25 @@ function showCard(id, tr) {
   $('cView').hidden = !canView(id);
   openCard();
 }
+function showCardP(id, tr) {
+  const b = BODIES[id], row = k => b.rows.find(r => r[0] === k);
+  $('cKick').textContent = tr ? `Arrived · day ${nf(Math.floor(S.days) + 1, 0)}` : 'World pack · ' + PACK.name;
+  $('cName').textContent = b.name;
+  $('cSub').textContent = b.sub + ' · ' + PACK.tag;
+  $('cTrip').textContent = tr ? PACK.trip.name + (tr.ly > 50 ? ' · ' + fLy(Math.round(tr.ly / 100) * 100) : '') : '';
+  cardFacts(b.facts);
+  cardData(['Region', 'Diameter', 'Climate'].map(row).filter(Boolean));
+  $('cGo').textContent = 'Continue'; $('cView').hidden = !canView(id);
+  openCard();
+}
 function showCard2(id, tr) {
   const b = BODIES[id], age = Math.floor(ageNow()), w = WORLD[id];
   $('cKick').textContent = `Arrived · age ${nf(age, 0)}`;
   $('cName').textContent = b.name;
-  $('cSub').textContent = b.sub + (b.film ? ' · ' + PACK.tag : b.kind === 'exo' ? ' · artist\u2019s impression' : '');
+  $('cSub').textContent = b.sub + (b.kind === 'exo' ? ' · artist\u2019s impression' : '');
   $('cTrip').textContent = tr && tr.pr ? `${fYears(tr.pr.tau)} on board · ${fYears(tr.pr.te)} on Earth · ${fLy(tr.pr.d)}` : '';
   cardFacts(b.facts);
-  cardData([['From the Sun', fLy(b.ly)], b.film ? w.rows[1] : b.star && !b.deep ? ['Star', b.star.name] : w.rows[0], ['On Earth', earthYear()]]);
+  cardData([['From the Sun', fLy(b.ly)], b.star && !b.deep ? ['Star', b.star.name] : w.rows[0], ['On Earth', earthYear()]]);
   $('cGo').textContent = id === 'andromeda' ? 'See the end' : 'Continue';
   $('cView').hidden = !canView(id);
   openCard();
@@ -3080,7 +3155,7 @@ function showEnd() {
   $('cTrip').textContent = `You left Earth at ${S.age} aboard the ${S.ship} and reached the edge of the Solar System at ${nf(Math.floor(age), 0)}.`;
   cardFacts(['The Voyager 1 and 2 probes, launched in 1977, are the only human-made objects to have come this far.', 'Even at their speed, the nearest star is more than 70,000 years away.',
     'Volume II begins: the journey to the stars. Fusion and antimatter engines, and the shields to survive them, are now open in the hangar.'], true);
-  $('cData').innerHTML = [['Worlds visited', nf(S.visited.length - 1, 0)], ['Objects caught', nf(S.caught, 0)], ['Years away', nf((S.days / 365.25), 1)]]
+  $('cData').innerHTML = [['Worlds visited', nf(S.visited.filter(id => !inX(id)).length - 1, 0)], ['Objects caught', nf(S.caught, 0)], ['Years away', nf((S.days / 365.25), 1)]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('cGo').textContent = 'Continue'; $('cView').hidden = true;
   $('card').hidden = false;
@@ -3096,7 +3171,7 @@ function showFinale() {
   cardFacts(['The Milky Way you see behind you is light that left it 2.5 million years ago, around the time our ancestors in Africa were making some of the first stone tools.',
     `By the ship's clock your whole journey took ${fYears(onboard)}. The difference is real: the same effect that GPS satellites correct for every day.`,
     'No one knows how to build the engine that brought you here. Everything else on the way was real.'], true);
-  $('cData').innerHTML = [['Worlds visited', nf(S.visited.length - 1, 0)], ['Light-years', nf(S.ly || 0, 0)], ['Years on board', nf(onboard, 1)], ['Years on Earth', fYears(ey)], ['Objects caught', nf(S.caught, 0)]]
+  $('cData').innerHTML = [['Worlds visited', nf(S.visited.filter(id => !inX(id)).length - 1, 0)], ['Light-years', nf(S.ly || 0, 0)], ['Years on board', nf(onboard, 1)], ['Years on Earth', fYears(ey)], ['Objects caught', nf(S.caught, 0)]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('cGo').textContent = 'Close'; $('cView').hidden = true;
   $('card').hidden = false;
@@ -3132,17 +3207,21 @@ function newMission() {
   prefetch(); save(true);
   showSetup();
 }
-// clears what is flying about this journey: before a new mission, or a newer save from your account
-function resetRun() {
-  setCockpit(false); ck.p = 0;
+// nothing left flying about the ship
+function clearAround() {
   comet = null; boostT = 0; cometNext = COMET_GAP();
-  $('confirm').hidden = true; $('card').hidden = true; delete $('card').dataset.end;
-  if (!$('viewer').hidden) closeViewer(); if (!$('cat').hidden) closeCat();
-  closeSheets(); closeHangar(true); hint(''); menu(false);
   if (G) G.clearRocks();
   rocks = []; tethers = []; parts = []; sdust = []; aims = []; edgeMarks = [];
   endStreak(); hazT = 60; renderGoals();
   Object.assign(storm, { phase: null, next: 75 + rnd() * 35 }); renderStorm();
+}
+// clears what is flying about this journey: before a new mission, or a newer save from your account
+function resetRun() {
+  setCockpit(false); ck.p = 0;
+  $('confirm').hidden = true; $('card').hidden = true; delete $('card').dataset.end;
+  if (!$('viewer').hidden) closeViewer(); if (!$('cat').hidden) closeCat();
+  closeSheets(); closeHangar(true); hint(''); menu(false);
+  clearAround();
   document.body.classList.remove('travel');
   $('ui').classList.add('off');
 }
@@ -3261,7 +3340,7 @@ $('rGo').onclick = () => { $('rare').hidden = true; sfx.tap(); updateHUD(true); 
 const cat = { tab: 'types', type: 'C', fam: 0, n: 1, world: 'terra', all: false };
 const visitedW = id => S.visited.includes(id);
 const WORLD_IDS = [...WORLD_GROUPS, ...WORLD_GROUPS2].flatMap(g => g[1]).concat(XT);
-const worldGroups = () => [...WORLD_GROUPS, ...(S.vol2 ? WORLD_GROUPS2 : []), ...(PACK ? [[PACK.group, XT]] : [])];
+const worldGroups = () => [...WORLD_GROUPS, ...(S.vol2 ? WORLD_GROUPS2 : []), ...(PACK ? [[PACK.name, XT]] : [])].sort((a, b) => inP() ? (b[1] === XT) - (a[1] === XT) : 0);
 const CAT_TYPES = [...TYPE_ORDER.slice(0, 16), 'rubble', 'ice', 'debris'];
 function openCat(tab) {
   closeSheets(); closeHangar(); hint('');
@@ -3349,14 +3428,15 @@ function renderCat() {
     body.querySelectorAll('.wrow').forEach(b => b.onclick = () => { cat.world = b.dataset.w; cat.picked = 1; cat.sheet = true; renderCat(); sfx.tap(); });
     if (!WORLD[cat.world] || !worldGroups().some(g => g[1].includes(cat.world))) cat.world = 'terra';
     const id = cat.world, b = BODIES[id], w = WORLD[id], v = visitedW(id), au = auOf(id), moon = b.kind === 'moon';
-    const no = b.film ? PACK.code + pad2(XT.indexOf(id) + 1) : b.v2 ? 21 + VOL2.indexOf(id) : id === 'sol' ? 0 : ORDER.filter(x => x !== 'sol').indexOf(id) + 1;   // the Sun is No. 00
+    const no = inX(id) ? PACK.code + pad2(XT.indexOf(id) + 1) : b.v2 ? 21 + VOL2.indexOf(id) : id === 'sol' ? 0 : ORDER.filter(x => x !== 'sol').indexOf(id) + 1;   // the Sun is No. 00
     const rows = id === 'sol' ? [['Closest pass', '6.1 million km above the surface'], ['Sunlight takes', fLight(au) + ' to here, 8 min 20 s to Earth'], ['Diameter', nf(b.R * 2, 0) + ' km'], ['Turns once in', w.day], ['Orbit', w.orbit], ['Gravity', w.g], ['Planets', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]]
       : !b.v2 ? [['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], ['Diameter', nf(b.R * 2, 0) + ' km'], ['Day', w.day], [moon ? 'Orbit' : 'Year', w.orbit], ['Gravity', w.g], ['Moons', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]]
-      : b.deep || b.film ? [['From the Sun', fLy(b.ly)], ...w.rows]
+      : inX(id) ? w.rows
+      : b.deep ? [['From the Sun', fLy(b.ly)], ...w.rows]
       : [['From the Sun', fLy(b.ly)], ['Star', b.star.name + ' · ' + nf(b.star.teff, 0) + ' K'], ['Diameter', '\u2248 ' + nf(Math.round(b.R * 2 / 100) * 100, 0) + ' km' + (b.est ? ' (est.)' : '')], ['Day', w.day], ['Year', w.orbit], ['Gravity', w.g], ['Moons', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]];
-    det.innerHTML = `<button class="close x" aria-label="Close">×</button><p class="k">No. ${b.film ? no : pad2(no)} · ${v ? 'visited' : 'not visited yet'}</p><h3 class="pt">${esc(b.name)}</h3><p class="cs" style="margin-top:8px">${esc(b.sub)}</p>
+    det.innerHTML = `<button class="close x" aria-label="Close">×</button><p class="k">No. ${inX(id) ? no : pad2(no)} · ${v ? 'visited' : 'not visited yet'}</p><h3 class="pt">${esc(b.name)}</h3><p class="cs" style="margin-top:8px">${esc(b.sub)}</p>
       <div class="data">${rows.map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div>
-      ${b.film ? '<p class="cnote">' + esc(PACK.note) + '</p>' : b.kind === 'exo' ? '<p class="cnote">Artist\u2019s impression: nobody has seen this planet\u2019s surface.</p>' : ''}
+      ${inX(id) ? '<p class="cnote">' + esc(PACK.note) + '</p>' : b.kind === 'exo' ? '<p class="cnote">Artist\u2019s impression: nobody has seen this planet\u2019s surface.</p>' : ''}
       ${v ? '<ol>' + b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${esc(f)}</span></li>`).join('') + '</ol>' : '<p class="cnote">Visit ' + esc(nm(id)) + ' to unlock three facts about it.</p>'}
       <div class="sp"></div>${canView(id) ? '<button class="btn" id="catView">Open in 3D viewer</button>' : ''}`;
     if ($('catView')) $('catView').onclick = () => openViewer(id);
@@ -3686,7 +3766,8 @@ if (location.search.includes('debug')) window.__si = {
  shown: () => shownPoses(true), depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, view, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
   // Volume II tests: jump to a place, or start a trip to the stars part-way through
   MAP: () => MAP, R: () => R, mapSkyCam, mapBuild, mapState, mapSelect, mapHere, openViewer, zoomBy,
-  goto: (id, lv) => { S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
+  PACKS: () => PACKS, goPack: k => goPack(k), departJump, inP, hop: () => hop,
+  goto: (id, lv) => { if (inX(id) !== inP() || inX(id)) { S.skyM = null; nav = null; } S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
   star: (to, p) => { S.res.prop = UPG.tank.lv[S.lv.tank - 1].cap; departStar(to); if (S.trip) { S.trip.t0 = Date.now() - p * S.trip.dur; } return S.trip; },
   starCheck, renderMap, earthDays, deepNow, sunNow, betaNow, showCard, showFinale, showEnd,
   obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, holeHere, holeLevel, setHoleLv: n => { holeLv = n; }, lookAlong, camRot, holeStarDir, canView, noseAt: () => noseAt(), skyW, nearStars, velW, glowLog: () => glowLog,
@@ -3715,6 +3796,101 @@ $('bShip').onclick = viaMenu(() => { openHangar(); sfx.tap(); });
 $('bMap2').onclick = viaMenu(() => toggleSheet('sheetMap', () => renderMap(true)));
 $('hClose').onclick = () => { closeHangar(); sfx.tap(); };
 document.querySelectorAll('.panel .close').forEach(b => { if (b.id !== 'hClose') b.onclick = () => { closeSheets(); sfx.tap(); }; });
+// ----- world packs: the real Solar System and what lies beyond it, and a pack's own galaxy -----
+// One ship, one hold, one set of upgrades; only the place changes. Each pack keeps where you left it, and a trip under way waits.
+const PACKS = PACK ? ['real', PACK.key] : ['real'];
+const packHere = () => inP() ? PACK.key : 'real';
+const packOf = k => k === 'real'
+  ? { name: 'Solar System', about: 'The real planets and moons, the nearest stars and the galaxies beyond.', ids: [...ORDER, ...VOL2] }
+  : { name: PACK.name, about: PACK.about, ids: XT };
+function packAt(k) {
+  if (k === packHere()) return { loc: S.loc, trip: S.trip, run: S.trip ? Date.now() - S.trip.t0 : 0 };
+  const q = (S.park || {})[k], ok = q && BODIES[q.loc] && inX(q.loc) === (k !== 'real') && (!q.trip || (BODIES[q.trip.from] && BODIES[q.trip.to]));
+  return ok ? q : { loc: k !== 'real' ? PACK.start : S.vol2 ? 'heliopausa' : 'terra', trip: null, run: 0 };
+}
+function goPack(k) {
+  if (hop || k === packHere() || !PACKS.includes(k)) return;
+  if (!$('viewer').hidden) closeViewer(); if (!$('cat').hidden) closeCat();
+  menu(false); closeSheets(); closeHangar(true); hint('');
+  const q = packAt(k);
+  $('vlK').textContent = 'World pack'; $('vlN').textContent = packOf(k).name;
+  $('veil').classList.add('on'); play('depart', true);
+  hop = { k, at: performance.now(), went: false, first: !S.visited.includes(q.loc) };
+  setTimeout(() => {
+    S.park = { ...S.park, [packHere()]: { loc: S.loc, trip: S.trip, run: S.trip ? Date.now() - S.trip.t0 : 0, skyM: S.skyM, obsFix: S.obsFix } };
+    delete S.park[k];
+    Object.assign(S, unpark(q));
+    nav = null; FLT = null; fltKey = ''; brk.at = -99;
+    $('card').hidden = true; delete $('card').dataset.end;
+    clearAround();
+    if (S.trip) hazT = hazGap();
+    if (!S.visited.includes(S.loc)) S.visited.push(S.loc);
+    prefetch(); save(true); updateHUD(true);
+    hop.went = true; hop.at = performance.now();
+  }, 420);
+}
+// behind the veil the new sky and the world ahead are painted; then it lifts
+function hopStep() {
+  if (!hop || !hop.went) return;
+  const need = [S.trip ? S.trip.to : S.loc]; if (parentOf(need[0])) need.push(parentOf(need[0]));
+  const ms = performance.now() - hop.at;
+  if (ms < 500 || (R && !R.isLost() && ms < 12000 && !(R.skyReady() && need.every(id => !LOOK[id] || R.ready(id))))) return;
+  const first = hop.first; hop = null;
+  $('veil').classList.remove('on'); fx.come = t; play('arrive');
+  if (first) showCard(S.loc);
+}
+// a small picture of each pack: orbits round the Sun, or a galaxy seen at a slant
+function packArt(cv, k) {
+  const b = cv.getBoundingClientRect(), w = b.width || 320, h = b.height || 130, d = Math.min(2, devicePixelRatio || 1), c = cv.getContext('2d');
+  cv.width = Math.round(w * d); cv.height = Math.round(h * d); c.setTransform(d, 0, 0, d, 0, 0);
+  let sd = 11; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647, gs = () => Math.sqrt(-2 * Math.log(r() || 1e-9)) * Math.cos(6.2832 * r());
+  c.fillStyle = '#03050a'; c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(225,235,255,${(0.1 + 0.5 * r() ** 3).toFixed(2)})`; const q = 0.4 + 0.7 * r(); c.beginPath(); c.arc(r() * w, r() * h, q, 0, 7); c.fill(); }
+  const ball = (x, y, q, col, lx, ly) => {   // lit from (lx, ly)
+    const m = Math.hypot(lx - x, ly - y) || 1, g = c.createRadialGradient(x + (lx - x) / m * q * 0.62, y + (ly - y) / m * q * 0.62, 0, x, y, q * 1.25);
+    g.addColorStop(0, `rgb(${col.map(v => Math.min(255, v * 330 + 25) | 0)})`); g.addColorStop(0.55, `rgb(${col.map(v => v * 190 | 0)})`); g.addColorStop(1, 'rgb(4,5,9)');
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, q, 0, 7); c.fill();
+  };
+  c.globalCompositeOperation = 'lighter';
+  if (k === 'real') {
+    const sx = w * 0.06, sy = h * 0.56, g = c.createRadialGradient(sx, sy, 0, sx, sy, h * 1.1);
+    g.addColorStop(0, 'rgba(255,240,205,1)'); g.addColorStop(0.1, 'rgba(255,205,130,.85)'); g.addColorStop(0.3, 'rgba(255,140,50,.2)'); g.addColorStop(1, 'rgba(255,110,30,0)');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = 'source-over';
+    [['mercurio', 0.17, 2, 0.5], ['venus', 0.25, 3.4, -0.62], ['terra', 0.345, 3.8, 0.42], ['marte', 0.43, 2.8, -0.3], ['jupiter', 0.585, 11, 0.2], ['saturno', 0.75, 9, -0.34], ['urano', 0.87, 5.4, 0.3], ['neptuno', 0.965, 5.2, -0.12]].forEach(([id, x, q, a]) => {
+      const R0 = x * w - sx, e = 0.4; c.strokeStyle = 'rgba(200,220,245,.2)'; c.lineWidth = 1; c.beginPath(); c.ellipse(sx, sy, R0, R0 * e, 0, -1.6, 1.6); c.stroke();
+      const px = sx + Math.cos(a) * R0, py = sy + Math.sin(a) * R0 * e, col = BODY_COLOR[id] || [0.6, 0.6, 0.6];
+      const ring = f => { if (id !== 'saturno') return; c.strokeStyle = 'rgba(226,204,160,.75)'; c.lineWidth = 2.4; c.beginPath(); c.ellipse(px, py, q * 1.85, q * 0.55, -0.32, f ? 0 : Math.PI, f ? Math.PI : 2 * Math.PI); c.stroke(); };
+      ring(false); ball(px, py, q, col, sx, sy); ring(true);
+    });
+  } else {
+    const cx = w * 0.5, cy = h * 0.5, A = w * 0.4, tl = -0.16, e = 0.36, P = (x, y) => [cx + x * Math.cos(tl) - y * e * Math.sin(tl), cy + x * Math.sin(tl) + y * e * Math.cos(tl)];
+    const glow = (x, y, q, col) => { const g = c.createRadialGradient(x, y, 0, x, y, q); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(x - q, y - q, 2 * q, 2 * q); };
+    for (let i = 0; i < 5200; i++) {
+      const arm = i % 2 * Math.PI, u = r() ** 0.8, q = 0.1 + 0.9 * u, a = arm + Math.log(q / 0.1) * 2.5 + gs() * (r() < 0.3 ? 0.7 : 0.17), y = r() < 0.55;
+      const [x, z] = P(Math.cos(a) * q * A, Math.sin(a) * q * A), f = (1 - u ** 3 * 0.75);
+      c.fillStyle = r() < 0.02 ? `rgba(255,110,150,${0.8 * f})` : y ? `rgba(130,180,255,${0.36 * f})` : `rgba(255,225,190,${0.3 * f})`; const m = 0.5 + r() * 0.75; c.fillRect(x, z, m, m);
+    }
+    c.save(); c.translate(cx, cy); c.rotate(tl); c.scale(1, 0.55); c.translate(-cx, -cy); glow(cx, cy, w * 0.17, 'rgba(255,206,130,.9)'); glow(cx, cy, w * 0.34, 'rgba(150,150,230,.28)'); c.restore();
+    c.globalCompositeOperation = 'source-over';
+    (PACK.faces || []).forEach(([id, x, y, q]) => ball(x * w, y * h, q, BODY_COLOR[id] || [0.6, 0.6, 0.6], cx, cy));
+  }
+}
+function renderPacks() {
+  const now = packHere();
+  $('packList').innerHTML = PACKS.map(k => {
+    const p = packOf(k), q = packAt(k), on = k === now, seen = p.ids.filter(id => S.visited.includes(id)).length, been = seen > 0 || on;
+    const at = q.trip ? (on ? 'On the way to ' : 'Your trip to ') + nm(q.trip.to) + (on ? '' : ' waits at ' + Math.floor(clamp(q.run / q.trip.dur, 0, 1) * 100) + '%')
+      : on ? 'You are at ' + nm(q.loc) : been ? 'You left it at ' + nm(q.loc) : 'You come in at ' + nm(q.loc);
+    return `<div class="pk${on ? ' on' : ''}"><canvas aria-hidden="true"></canvas><div class="pkt"><h3>${esc(p.name)}</h3><span class="pkn">${seen} / ${p.ids.length} worlds</span></div>
+      <p>${esc(p.about)}</p><div class="pkb"><span>${esc(at)}</span>${on ? '' : `<button class="btn" data-k="${k}">Go there</button>`}</div></div>`;
+  }).join('');
+  $('packList').querySelectorAll('canvas').forEach((cv, i) => packArt(cv, PACKS[i]));
+  $('packList').querySelectorAll('.btn').forEach(b => b.onclick = () => goPack(b.dataset.k));
+}
+$('bPacks').hidden = !PACK;
+$('bPacks').onclick = viaMenu(() => toggleSheet('sheetPacks', renderPacks));
+
 // ----- radio: stations from the ship's own library (the dial shows only when there are two or more) -----
 const fmtT = x => Math.floor(x / 60) + ':' + pad2(Math.floor(x % 60));
 const DIAL = STATIONS.map((_, i) => STATIONS.length < 2 ? 150 : 80 + i * 140 / (STATIONS.length - 1));
@@ -3910,7 +4086,7 @@ function mapTap(x, y) {
 const ptrs = new Map(); let gest = null;
 const mapOn = () => MAP && !$('sheetMap').hidden;
 glc.addEventListener('pointerdown', e => {
-  if (!mapOn() && (!$('sheetMap').hidden || !$('sheetMsg').hidden || !$('sheetSet').hidden || !$('sheetRadio').hidden)) { closeSheets(); return; }
+  if (!mapOn() && !sheetsShut()) { closeSheets(); return; }
   try { glc.setPointerCapture(e.pointerId); } catch (er) { }
   ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (ptrs.size === 1) gest = { mode: 'tap', x0: e.clientX, y0: e.clientY };

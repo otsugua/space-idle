@@ -673,7 +673,8 @@ vec4 surf(vec3 p,float la,float lo,vec2 uv){
 };
 
 // ---------- Céu ----------
-export const SKY_FS = `
+// the tools a sky is painted with (a pack's own sky uses them too)
+export const SKY_LIB = `
 uniform vec2 uRes; uniform float uGrain;
 // The sky is a sphere around the camera, stored as an equirectangular map (u = longitude, v = latitude).
 // Every feature is placed by direction, so it looks right from any angle, poles included.
@@ -735,7 +736,8 @@ vec3 helix(vec2 c,float size){
   return col*0.8;
 }
 // The galactic frame: x towards the Galactic centre, z to the galactic north pole (see catalog.js)
-const mat3 G2S=mat3(-0.4466519,-0.7552472,-0.4796913,-0.8384250,0.5404692,-0.0702612,-0.3123229,-0.3708029,0.8746197);
+const mat3 G2S=mat3(-0.4466519,-0.7552472,-0.4796913,-0.8384250,0.5404692,-0.0702612,-0.3123229,-0.3708029,0.8746197);`;
+export const SKY_FS = SKY_LIB + `
 vec3 milky(){
   vec3 g=D*G2S;
   float l=atan(g.y,g.x), b=asin(clamp(g.z,-1.,1.));
@@ -1325,7 +1327,26 @@ vec4 uraRing(float d){
   a*=min(1.,0.004/w*1.5)+0.15;
   return vec4(vec3(0.55,0.58,0.6),clamp(a,0.,0.8)*(uReal>0.5?0.35:1.));
 }
-vec4 ringAt(float d){ return uRing.z<1.5?satRing(d):uraRing(d); }
+// wide bands of red dust, with thin gaps (a pack's desert world)
+vec4 dustRing(float d){
+  float det=uRing.w, a=0.3+0.34*vn(d*17.+2.)+0.2*vn(d*46.); a*=mix(1.,0.7+0.6*vn(d*210.),det);
+  a*=smoothstep(uRing.x,uRing.x+0.07,d)*(1.-smoothstep(uRing.y-0.16,uRing.y,d));
+  a*=1.-0.86*exp(-pow((d-1.72)/0.022,2.)); a*=1.-0.7*exp(-pow((d-1.98)/0.012,2.));
+  vec3 c=mix(vec3(0.62,0.3,0.2),vec3(1.05,0.68,0.5),vn(d*23.+7.));
+  return vec4(c,clamp(a,0.,0.86));
+}
+vec4 ringAt(float d){ return uRing.z<1.5?satRing(d):uRing.z<2.5?uraRing(d):dustRing(d); }
+// a shield round a whole world: a thin shell that shows at the edge, as fine cells, with one bright gate
+vec3 shieldAt(vec2 p){
+  float R=uRing.y-0.012, q=dot(p,p); if(q>R*R) return vec3(0.);
+  vec3 n=vec3(p,sqrt(R*R-q))/R, b=uM*n; float day=0.35+0.65*smoothstep(-0.35,0.5,dot(n,uL)), rim=pow(1.-n.z,5.);
+  float la=asin(clamp(b.y,-1.,1.)), lo=atan(-b.z,b.x), k=64./6.28318; vec2 g=vec2(lo*k*2.*floor(cos(la)*8.+1.)/8.,la*k*2.);
+  vec2 h=vec2(1.,1.732), u=mod(g,h)-h*0.5, v=mod(g-h*0.5,h)-h*0.5, w=dot(u,u)<dot(v,v)?u:v; w=abs(w);
+  float e=0.5-max(dot(w,normalize(h)),w.x), px=1.5*k*2./(uR*max(n.z,0.12)), cell=(1.-smoothstep(0.,0.035+px,e))/(1.+px*9.);
+  float s=0.5+0.5*snoise(b*2.6+3.7); vec3 G=normalize(vec3(0.62,0.42,0.66)); float d=acos(clamp(dot(b,G),-1.,1.));
+  float gate=exp(-pow((d-0.036)/max(0.0022,1.2/uR),2.))+0.45*exp(-pow((d-0.022)/max(0.0014,1./uR),2.)), halo=exp(-d*d/0.012);
+  return (vec3(0.22,0.66,1.)*(rim*0.75+cell*(0.03+0.1*s*s+0.32*halo)*(0.35+0.65*(1.-n.z)+halo)+0.012)+vec3(0.75,0.93,1.)*gate*0.8)*day*smoothstep(0.,2.5,(R-sqrt(q))*uR);
+}
 // small craters with the slope of their walls and rims, for close views of airless worlds
 vec3 mcr(vec3 p,float freq,float dens){
   vec3 q=p*freq; vec3 i=floor(q); vec3 f=fract(q); vec3 g=vec3(0.);
@@ -1397,7 +1418,7 @@ void main(){
     return;
   }
   vec4 ring=vec4(0.); float rz=-9.;
-  if(uRing.z>0.5&&abs(uAxis.z)>0.0005){
+  if(uRing.z>0.5&&uRing.z<8.&&abs(uAxis.z)>0.0005){
     float z=-(p.x*uAxis.x+p.y*uAxis.y)/uAxis.z;
     vec3 P=vec3(p,z); float d=length(P);
     if(d>uRing.x&&d<uRing.y){
@@ -1496,7 +1517,7 @@ void main(){
     col+=s.rgb*uAmb;
     col*=uExpo;
     alpha=1.;
-    if(uRing.z>0.5){
+    if(uRing.z>0.5&&uRing.z<8.){
       float dn=dot(uL,uAxis);
       if(abs(dn)>0.001){ float t=-dot(n,uAxis)/dn; if(t>0.){ float d=length(n+t*uL); if(d>uRing.x&&d<uRing.y){ col*=1.-ringAt(d).a*0.85; } } }
       if(ring.a>0.&&rz>n.z) col=mix(col,ring.rgb,ring.a);
@@ -1534,6 +1555,7 @@ void main(){
     }
     if(ring.a>0.){ col=col*(1.-ring.a)+ring.rgb*ring.a; alpha=alpha+ring.a*(1.-alpha); }
   }
+  if(uRing.z>8.) col+=shieldAt(p)*uExpo;
   gl_FragColor=vec4(col*uLc,alpha)*uFade;
 }`;
 
