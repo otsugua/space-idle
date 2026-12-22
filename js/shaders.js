@@ -1390,7 +1390,9 @@ void main(){
       sc+=activity(p,r2);
       sc*=1.-smoothstep(uAtmTh*0.7,uAtmTh,h);
     }
-    gl_FragColor=vec4(sc*uExpo,sa)*uFade;
+    // from far away it is white-hot; exposure above 1 blends towards that
+    float hot=clamp(uExpo-1.,0.,1.); sc=mix(sc*min(uExpo,1.),vec3(9.,8.5,7.8)*sa,hot);
+    gl_FragColor=vec4(sc,sa)*uFade;
     return;
   }
   vec4 ring=vec4(0.); float rz=-9.;

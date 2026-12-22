@@ -6,6 +6,7 @@ import { FAMILIES, SPECIMENS, TIERS, BONUS, REG_NAMES, SPEC_INK, inRegion, drawS
 import { plan, playSeconds, sysOf, helioA, dryMass, deltaVMax } from './orbits.js';
 import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
 import * as F from './fg.js';
+import { homeNav, stepNav, orbitState, leaveFrom, tripState, arriveNav, rotTo } from './flight.js';
 import { create3D, MODELS } from './w3d.js';
 // the Lark: its hull, the parts that change with each system's level, the modules in its sockets, the cockpit and the pilot
 import { STAGES, stageOf } from './ships.js';
@@ -14,7 +15,7 @@ import './parts2.js';
 import './crew.js';
 import './cabin.js';
 import { createMap3D, setMapPal } from './map3d.js';
-import { audioInit, setMusic, setSfx, setMood, setScene, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
+import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -242,7 +243,7 @@ let W = 1, H = 1, DPR = 1, Q = 1, qMax = 2, t = 0;
 let ship = null; // the 3D ship's measurements: harpoon tips, engines, labelled points, bounding box (metres)
 let rocks = [], dust = [], tethers = [], parts = [];
 let spawnT = 1, autoT = 4;
-let L = norm([-0.8, 0.45, 0.3]);
+let L = norm([-0.8, 0.45, 0.3]);   // where the Sun is, in the first view's axes (flight.js)
 let fx = { shake: 0, flash: 0, kick: [0, 0, 0], kv: [0, 0, 0], go: -99, come: -99 }, aims = [], chain = { n: 0, t: -9, win: 6 }, bon = {};
 const hang = { open: false, z: 0, sel: 'eng', items: [], pc: [0, 0], dist: 30, daz: 0, del: 0, dk: 1, box: null, gbox: null, tab: 'sys', amt: 1, info: new Set(), sinfo: false, msel: null, hold: false };
 
@@ -280,13 +281,6 @@ const VIEW = {
   neptuno: { tx: 0.3, a0: 2.35 }, tritao: { tx: 0.5, a0: 1.6 }, plutao: { tx: -0.32, a0: 4.75 }, sol: { tx: 0.25, a0: 0.6 },
   proxb: { tx: 0.35, a0: 0 }, barnb: { tx: 0.5, a0: 0.8 }, epserib: { tx: 0.3, a0: 0.4 }, tauf: { tx: 0.3, a0: 1.2 }, trap1e: { tx: 0.35, a0: 0 }
 };
-// where the Sun stands at each world, seen from the ship's orbit: x to the right, y up, z towards us (below 0: beyond the world)
-const LIGHT = {
-  terra: [-0.82, 0.4, 0.36], lua: [-0.85, 0.32, 0.36], mercurio: [-0.66, 0.34, 0.6], venus: [-0.74, 0.4, -0.12], marte: [-0.66, 0.3, 0.68],
-  ceres: [-0.75, 0.38, 0.5], jupiter: [-0.68, 0.3, 0.66], io: [-0.62, 0.26, 0.72], europa: [-0.76, 0.4, 0.42], ganimedes: [-0.66, 0.34, 0.62], calisto: [-0.8, 0.36, 0.36],
-  saturno: [-0.6, 0.42, 0.62], tita: [-0.8, 0.36, 0.12], encelado: [-0.72, 0.42, 0.42], urano: [-0.6, 0.38, 0.66], miranda: [-0.8, 0.36, 0.4],
-  neptuno: [-0.62, 0.32, 0.66], tritao: [-0.64, 0.3, 0.64], plutao: [-0.62, 0.36, 0.64]
-};
 // what lies behind each world: the galactic longitude and latitude at the middle of the screen, and how the Milky Way leans there.
 // All real places on the sky, a different stretch for each world: the ship's orbit can face any way
 const SKYAT = {
@@ -295,70 +289,39 @@ const SKYAT = {
   tita: [2, -7, 80], encelado: [280, -30, 30], urano: [103, 13, -36], miranda: [303, -36, 0], neptuno: [265, -9, -22], tritao: [70, 5, 66],
   plutao: [12, -16, 36], sol: [90, 60, 0], heliopausa: [16, 9, 22]
 };
-// at the Sun the light comes from the star ahead of the ship's nose
-const orbitLight = id => id === 'sol' ? norm(M3.mv(Q0, [1, 0, 0]).map((x, i) => x + [0, 0.15, 0.1][i])) : norm(LIGHT[id] || [-0.72, 0.42, 0.55]);
-
-function comp() {
-  const bigR = Math.max(W * 0.62, H * 0.58);
-  return {
-    ship: [W * 0.5, H * (W < H ? 0.44 : 0.47)],
-    orbit: { x: W * 0.64, y: H * 0.55 + bigR, R: bigR },
-    far: { x: W * 0.84, y: H * 0.3 },
-    gone: { x: -W * 0.25, y: H * 0.22 }
+const comp = () => ({ ship: [W * 0.5, H * (W < H ? 0.44 : 0.47)] });
+// how large a world stands ahead of the ship in its orbit: its radius on the screen of the first view
+const orbitR = id => VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (BODIES[id].kind === 'moon' ? 0.3 : 0.36);
+const tripP = () => S.trip ? clamp((Date.now() - S.trip.t0) / S.trip.dur, 0, 1) : 0;
+// ---------- the flight (flight.js): how the sky is turned, where the Sun is and where the worlds are, all in one space ----------
+let nav = null, FLT = null, fltKey = '', FENV = null;
+function flightEnv() {
+  const key = W + 'x' + H; if (FENV && FENV.key === key && FENV.calm === calm.matches) return FENV;
+  const nz = noseAt(), c = comp().ship, off = Math.hypot(nz.x - c[0], nz.y - c[1]), memo = {};
+  return FENV = {
+    key: key + (calm.matches ? 'c' : ''), N: vnorm(M3.mv(Q0, [1, 0, 0])), calm: calm.matches, sys: sysOf,
+    parent: id => BODIES[id].kind === 'moon' ? BODIES[id].parent : null,
+    body: id => memo[id] != null ? memo[id] : memo[id] = LOOK[id] && VIEW[id] ? angR(orbitR(id), off, focal()) : 0,
+    // a planet seen from its moon: 1.9 times its true size, so that even the Earth from the Moon is a disc and not a dot
+    parentR: m => { const P = BODIES[BODIES[m].parent]; return clamp(1.9 * Math.asin(Math.min(0.9, P.R / BODIES[m].r)), 0.012, 0.52); },
+    sky: id => M3.mul(P0C(), (isV2(id) ? S.skyM : skyBehind(id)) || M3I),
+    starSky: tr => M3.mul(P0C(), rotTo(skyW(vnorm(vsub(PX(tr.to), PX(tr.from))), skyLon()), velW()))
   };
 }
-// a moon's planet hangs beyond it, a little up and to the side, at its true size in the sky
-function parentPose(mid, n, r) {
-  const m = BODIES[mid], P = BODIES[m.parent];
-  const ang = Math.asin(Math.min(0.9, P.R / m.r));
-  const M = Math.max(W, H), R = clamp(ang * M * 0.95, 7, M * 0.32);
-  const k = r + R * 0.35;
-  return { x: n.x + k * 0.55, y: n.y - k * 0.85, R, tx: -0.25, roll: null };
+const navNow = () => nav && nav.id === S.loc ? nav : (nav = homeNav(flightEnv(), S.loc));
+// the moment's picture; worked out once a frame
+function flight() {
+  const k = t + '|' + S.loc + '|' + (S.trip ? S.trip.t0 : '') + '|' + W + 'x' + H + calm.matches;
+  if (k === fltKey && FLT) return FLT;
+  fltKey = k;
+  FLT = S.trip ? tripState(S.trip, flightEnv(), tripP() * S.trip.dur / 1000) : orbitState(navNow(), flightEnv());
+  FLT.M = M3.mul(M3.tr(P0C()), FLT.K);
+  return FLT;
 }
-function orbitPoses(id) {
-  const b = BODIES[id], c = comp(), out = [];
-  if (!LOOK[id]) return out;
-  const n = noseAt(), r = VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (b.kind === 'moon' ? 0.3 : 0.36);
-  if (b.kind === 'moon') out.push({ id: b.parent, ...parentPose(id, n, r), z: 0 });
-  out.push({ id, x: n.x, y: n.y, R: r, z: 1, tx: VIEW[id].tx, roll: VIEW[id].roll != null ? VIEW[id].roll : 0.15 * (b.tilt || 0) * Math.PI / 180 });
-  return out;
-}
-const tripP = () => S.trip ? clamp((Date.now() - S.trip.t0) / S.trip.dur, 0, 1) : 0;
-function poses() {
-  if (!S.trip) return orbitPoses(S.loc);
-  const p = tripP(), c = comp();
-  const A = orbitPoses(S.trip.from), B = orbitPoses(S.trip.to), out = [];
-  // between the stars a planet is far too small to see: the one left behind goes within seconds, the next one shows only at the end
-  const st = !!S.trip.star, durS = S.trip.dur / 1000;
-  const pGone = st ? Math.min(0.24, 20 / durS) : 0.24, pShow = st ? Math.max(0.9, 1 - 25 / durS) : 0.08;
-  const lgR = (a, b, s) => Math.exp(lerp(Math.log(a), Math.log(b), s));
-  for (const a of A) {
-    const b = B.find(o => o.id === a.id);
-    if (b) { const s = ease(p); out.push({ id: a.id, x: lerp(a.x, b.x, s), y: lerp(a.y, b.y, s), R: lgR(a.R, b.R, s), z: b.z, tx: lerp(a.tx, b.tx, s), roll: b.roll }); continue; }
-    const q = 1 - ease(Math.min(1, p / pGone));
-    if (q > 0.001) out.push({ id: a.id, x: lerp(c.gone.x, a.x, q), y: lerp(c.gone.y, a.y, Math.pow(q, 0.5)), R: lgR(3, a.R, q * q), z: a.z, tx: lerp(-0.2, a.tx, q), roll: a.roll });
-  }
-  for (const b of B) {
-    if (A.find(o => o.id === b.id)) continue;
-    if (st && p < pShow) continue;
-    const q = Math.pow(clamp((p - pShow) / (1 - pShow), 0, 1), 2.3);
-    // the destination grows straight ahead, on the ship's course
-    const far = noseAt();
-    out.push({ id: b.id, x: lerp(far.x, b.x, q), y: lerp(far.y, b.y, q), R: lgR(b.z === 0 ? 1.2 : 1.6, b.R, q), z: b.z, tx: lerp(-0.2, b.tx, q), roll: b.roll });
-  }
-  return out.sort((a, b) => a.z - b.z);
-}
-function targetLight() {
-  if (!S.trip) return orbitLight(S.loc);
-  const { from, to } = S.trip;
-  if (S.trip.star) return orbitLight(to);
-  if (to === 'heliopausa') return norm([-0.8, 0.3, 0.5]);
-  if (to === 'sol') return orbitLight('sol');
-  if (sysOf(from) === sysOf(to)) return orbitLight(to);
-  const p = tripP();
-  const base = helioA(to) >= helioA(from) ? [-0.78, 0.33, 0.5] : [0.78, 0.33, 0.5];
-  return p > 0.85 ? norm(base.map((x, i) => lerp(x, orbitLight(to)[i], (p - 0.85) / 0.15))) : norm(base);
-}
+const poses = () => flight().bodies;
+// the turn of each world's own axes, and which meridian faces us. Next to the ship's orbit its own spin is slow
+const baseOf = id => { const v = VIEW[id] || { tx: -0.2 }; return M3.mul(M3.Rx(v.tx), M3.Rz(-(v.roll != null ? v.roll : 0.15 * (BODIES[id].tilt || 0) * Math.PI / 180))); };
+const spinOf = id => ((VIEW[id] || {}).a0 || 0) - t * 0.0005 * (BODIES[id].spin || 1);
 const auOf = id => id === 'heliopausa' ? 121 : BODIES[id].v2 ? lightOf(id).au : helioA(id);
 const auAt = p => Math.exp(lerp(Math.log(auOf(S.trip.from)), Math.log(auOf(S.trip.to)), p));
 const sunAU = () => (S.trip && S.trip.star) || (!S.trip && isV2(S.loc)) ? sunNow().au : S.trip ? auAt(tripP()) : auOf(S.loc);
@@ -557,7 +520,7 @@ function camStep(dt) {
   const k = 1 - Math.exp(-dt * 2.4);
   cam3.az += (cam3.taz - cam3.az) * k; cam3.el += (cam3.tel - cam3.el) * k; cam3.dk += (cam3.tdk - cam3.dk) * k;
   const e = ease(hang.z), c = comp().ship;
-  const still = calm.matches, go = still ? 0 : surge((t - fx.go) / 5), cu = still ? 1 : smooth((t - fx.come) / 5.5), sh = still ? 0 : fx.shake * fx.shake;
+  const still = calm.matches, go = still ? 0 : surge((t - fx.go) / 5), cu = 1 - (still ? 0 : Math.max(1 - smooth((t - fx.come) / 5.5), S.trip ? smooth(1 - (1 - tripP()) * S.trip.dur / 6000) : 0)), sh = still ? 0 : fx.shake * fx.shake;
   const az = cam3.az + wrapPi(hAz() + hang.daz - cam3.az) * e + (1 - cu) * 0.3 * (1 - e), el = lerp(cam3.el, hEl() + hang.del, e) - (1 - cu) * 0.08 * (1 - e);
   const dist = lerp(d0() * cam3.dk * (1 - 0.5 * (1 - cu)) * (1 - 0.12 * go), hang.dist * hang.dk, e);
   const T = shipT(), D1 = dist * (1 - e); springStep(dt);
@@ -609,7 +572,9 @@ function zoomCam(f) {
 
 // ---------- objects ----------
 // fine grit around the ship: specks when you are still, streaks while you travel
-const dustV = () => [-(S.trip ? 1.1 : 0.05) * d0(), 0, 0];
+// how fast the ship seems to go, 0 to 1: it picks up speed as it leaves and brakes as it arrives
+const paceNow = () => { if (!S.trip) return 0; const T = S.trip.dur / 1000, el = tripP() * T; return smooth(el / 5) * smooth((T - el) / 7); };
+const dustV = () => [-(0.05 + 1.05 * paceNow()) * d0(), 0, 0];
 function newDust(init) {
   const D = d0(), T = shipT();
   return { p: [T[0] + (init ? rnd() * 2 - 1 : 1) * 2.6 * D, T[1] + (rnd() * 2 - 1) * 1.3 * D, T[2] + (rnd() * 2 - 1.3) * 2 * D], a: 0.12 + rnd() * 0.4 };
@@ -868,7 +833,24 @@ function beamList(fade) {
   }
   return out;
 }
-const tipW = i => { const p = ship.tips[i % ship.tips.length]; return [p[0], p[1] + bobY(), p[2]]; };
+// A rocket brakes with its main engine, so it has to fly tail first: just before the capture the ship turns round, burns,
+// and turns its nose back to the world. Electric engines push gently all the way and don't need to. From the pilot's seat
+// and in the ship panel the ship keeps still.
+const BRAKES = { chem: 1, ntr: 1 };
+const brk = { at: -99 };            // when the last braking trip ended
+function brakeClock() {             // seconds from the arrival (below 0: still to come), or null
+  if (calm.matches) return null;
+  if (S.trip) { const T = S.trip.dur / 1000; return !S.trip.star && LOOK[S.trip.to] && T > 26 && BRAKES[UPG.eng.lv[S.lv.eng - 1].kind] ? (tripP() - 1) * T : null; }
+  return t - brk.at < 8 ? t - brk.at : null;
+}
+function flipNow() {
+  const c = brakeClock(); if (c == null) return 0;
+  return Math.PI * smooth((c + 11) / 4) * (1 - smooth((c - 2.5) / 4)) * (1 - ck.p) * (1 - hang.z);
+}
+function brakeNow() { const c = brakeClock(); return c == null ? 0 : 0.95 * smooth((c + 6.5) / 0.6) * (1 - smooth((c - 1) / 1.2)); }
+// a point of the ship, turned with it about its middle
+function shipTurn(p) { const a = flipNow(); if (!a) return p; const c = Math.cos(a), s = Math.sin(a), x = p[0], z = p[2]; return [c * x + s * z, p[1], -s * x + c * z]; }
+const tipW = i => { let p = ship.tips[i % ship.tips.length]; if (flipNow()) { const T = shipT(); p = vadd(T, shipTurn(vsub(p, T))); } return [p[0], p[1] + bobY(), p[2]]; };
 const nextTip = () => tipI++ % ship.tips.length;
 const tetherPt = i => { const s = proj(tipW(i)); return [s[0], s[1]]; };
 const ptW = k => { const p = ship.pts[k]; return [p[0], p[1] + bobY(), p[2]]; };
@@ -1629,10 +1611,7 @@ function departStar(to) {
   const op = leaveOutpost();
   S.res.prop = 0; // the whole tank, burnt on the way out and on the way in
   const days = c.pr.tau * 365.25;
-  const m0 = skyMat();
-  S.trip = { from: S.loc, to, t0: Date.now(), dur: playSeconds(days) * 1000, days, kind: 'star', star: 1, pr: c.pr, eng: c.dv.name, dist: c.d * 9.4607e12, use: c.cap, m0 };
-  const turn = 0.08 + rnd() * 0.12;
-  S.skyOff = (S.skyOff + turn) % 1; skyTurn = { d: turn, t0: t };
+  S.trip = { from: S.loc, to, t0: Date.now(), dur: playSeconds(days) * 1000, days, kind: 'star', star: 1, pr: c.pr, eng: c.dv.name, dist: c.d * 9.4607e12, use: c.cap, nv: leaveFrom(navNow(), flightEnv()) };
   rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
   closeSheets(); closeHangar(true);
   play('depart'); fx.shake = 1.15; fx.go = t;
@@ -1654,12 +1633,10 @@ function depart(to, kind) {
   const op = leaveOutpost();
   S.res.prop = Math.max(0, S.res.prop - o.use);
   const secs = playSeconds(o.days);
-  S.trip = { from: S.loc, to, t0: Date.now(), dur: secs * 1000, days: o.days, kind, dv: o.dv, dist: o.dist, use: o.use };
+  S.trip = { from: S.loc, to, t0: Date.now(), dur: secs * 1000, days: o.days, kind, dv: o.dv, dist: o.dist, use: o.use, nv: leaveFrom(navNow(), flightEnv()) };
   S.trip.goals = makeGoals(secs, region());
   hazT = S.trip.goals.some(g => g.k === 'deflect') ? 16 + rnd() * 14 : hazGap() * 0.6;
   endStreak(true); renderGoals(); showGoals(9000);
-  const turn = 0.08 + rnd() * 0.12;
-  S.skyOff = (S.skyOff + turn) % 1; skyTurn = { d: turn, t0: t };
   rocks.forEach(r => { if (r.state === 'free' && !r.stream) r.v = vsc(r.v, 2.5); });
   if (!storm.phase) storm.next = Math.min(storm.next, 12 + rnd() * 13);
   closeSheets(); closeHangar(true);
@@ -1670,14 +1647,15 @@ function depart(to, kind) {
 }
 function arrive() {
   const tr = S.trip;
-  if (tr.star) { S.skyM = skyMat(); if (isDeep(tr.to)) S.obsFix = obsNow(); S.ex = (S.ex || 0) + tr.pr.te * 365.25 - tr.days; S.ly = (S.ly || 0) + tr.pr.d; }
+  nav = arriveNav(tr, flightEnv());   // the capture swings straight on into the orbit
+  if (tr.star) { S.skyM = M3.mul(M3.tr(P0C()), nav.K0); if (isDeep(tr.to)) S.obsFix = obsNow(); S.ex = (S.ex || 0) + tr.pr.te * 365.25 - tr.days; S.ly = (S.ly || 0) + tr.pr.d; }
   S.days += tr.days; S.loc = tr.to; S.trip = null;
   if (!S.visited.includes(tr.to)) S.visited.push(tr.to);
   if (tr.to === 'heliopausa') S.vol2 = true;
   hazT = hazGap();
   if (isV2(tr.to)) queueHere(tr.to); else queueFor(tr.to, auOf(tr.to));
   closeHangar(true); menu(false);
-  play('arrive'); hint(''); fx.come = t; fx.shake = Math.max(fx.shake, 0.6);
+  play('arrive'); hint(''); fx.come = t; brk.at = BRAKES[UPG.eng.lv[S.lv.eng - 1].kind] && !tr.star && LOOK[tr.to] && tr.dur > 26000 ? t : -99; fx.shake = Math.max(fx.shake, 0.6);
   showCard(tr.to, tr);
   save(); updateHUD(true);
   prefetch();
@@ -1708,9 +1686,8 @@ function update(dt) {
   t += dt;
   stepViewerMove(dt);
   if (S.trip && tripP() >= 1) arrive();
-  const tl = targetLight();
-  L = norm(L.map((x, i) => lerp(x, tl[i], Math.min(1, dt * 1.5))));
-  S.skyOff = (S.skyOff + dt * (S.trip ? 0.0009 : 0.00025)) % 1;
+  if (!S.trip && !view.id) stepNav(navNow(), flightEnv(), dt);   // round the world it orbits (it waits while you study a world)
+  L = flight().L;
   hang.z = clamp(hang.z + (hang.open ? dt : -dt) / 0.5, 0, 1);
   camStep(dt);
   // the modules at work
@@ -1834,17 +1811,10 @@ function update(dt) {
   }
   hudT -= dt;
   if (hudT <= 0) { updateHUD(false); setMood(moodNow(), !!S.trip, sunAU()); radioTick(); hudT = 0.25; }
-  setScene(...placeSound());
   msgT -= dt; if (msgT <= 0) { checkMsgs(); msgT = 1; }
   if (Math.floor(t / 5) !== Math.floor((t - dt) / 5)) save();
 }
 
-// the planets and the Sun are placed for the usual camera; when the camera turns, they move across the sky with it
-function reproj(x, y) {
-  const c = comp().ship, v = M3.mv(CV.rel, vnorm([x - c[0], -(y - c[1]), -focal()]));
-  if (v[2] > -0.05) return null;
-  return [CV.cx + CV.f * v[0] / -v[2], CV.cy - CV.f * v[1] / -v[2]];
-}
 // A world is far away: as the camera turns it must stay put among the stars, showing the same face, and near the edges
 // of the screen it must grow and stretch just as the sky round it does (a wide lens does that to everything).
 // So each one is painted on the sky as a round disc in a reference picture, and the renderer carries every pixel's line
@@ -1869,33 +1839,29 @@ function turnToward(u, a) {
 }
 // a disc of radius r whose middle is o from the principal point of a picture with focal length f: its mean angular radius
 const angR = (r, o, f) => ((Math.atan((o + r) / f) - Math.atan((o - r) / f)) / 2 + Math.atan(r / Math.hypot(f, o))) / 2;
-function shownPoses() {
-  const out = [], c = comp().ship, f0 = focal(), k = CV.f / f0, cam = [CV.cx, CV.cy, CV.f], rT = M3.tr(CV.rel);
+function shownPoses(all) {
+  const out = [], c = comp().ship, f0 = focal(), cam = [CV.cx, CV.cy, CV.f], rT = M3.tr(CV.rel);
   const E = ck.p > 0 && ckReady() ? ck.p * ck.p * (3 - 2 * ck.p) : 0;
   const relK = E ? M3.mul(camBasis(-Math.PI / 2, 0), M3.tr(Q0)) : null;
   const relB = !E ? M3I : E < 1 ? blendRot(M3I, relK, E) : relK, fB = lerp(f0, ckFocal(), E), cB = [lerp(c[0], W / 2, E), lerp(c[1], H / 2, E)];
   for (const p of poses()) {
-    // its line of sight in the first view, now, and in the usual picture (the camera only turns: the same line in the world)
-    const u0 = vnorm([p.x - c[0], -(p.y - c[1]), -f0]), u = M3.mv(CV.rel, u0), ub = M3.mv(relB, u0);
-    let s = reproj(p.x, p.y);
-    if (!s) {
-      // its middle is beside or behind the camera, but its edge may still show: only the renderer can tell
-      if (u[2] > 0.6) continue;
-      const h = Math.hypot(u[0], u[1]) || 1; s = [CV.cx + 1e4 * u[0] / h, CV.cy - 1e4 * u[1] / h];
-    }
-    const q = { ...p, x: s[0], y: s[1], R: p.R * k };
-    if (ub[2] > -0.05) { const V = M3.mul(M3.tr(CV.rel), sightCols(u)); out.push({ ...q, V, Ls: M3.mv(M3.tr(V), L) }); continue; }
-    const as = Math.acos(clamp(-ub[2], -1, 1)), an = Math.acos(clamp(-u[2], -1, 1));
-    const beta = as > 0.01 ? sstep(0, 1, 1 - an / as) : 1;
-    const Rb = p.R * fB / f0, rho = angR(Rb, fB * Math.tan(as), fB);
-    const relR = M3.mul(M3.tr(turnToward(ub, beta * as)), relB), ur = M3.mv(relR, u0);
+    // its line of sight now, and in the usual picture (the camera only turns: the same line in the world)
+    const u = M3.mv(CV.rel, p.u), ub = M3.mv(relB, p.u), rho = p.rho;
+    const as = Math.acos(clamp(-ub[2], -1, 1)), an = Math.acos(clamp(-u[2], -1, 1)), rg = (LOOK[p.id].ring || [0, 1])[1];
+    if (!all && an - Math.min(1.2, rho * rg) > 1.15) continue;      // out of the picture, rings and all
+    const z = Math.min(-0.02, u[2]), q = { id: p.id, z: p.z, fade: p.fade, x: CV.cx - CV.f * u[0] / z, y: CV.cy + CV.f * u[1] / z, R: CV.f * Math.tan(rho) };
+    q.B = M3.mul(baseOf(p.id), M3.tr(p.Q));
+    // the reference picture: the usual one while the world is near its middle, else one turned most of the way toward it
+    const beta = Math.max(as > 0.01 ? sstep(0, 1, 1 - an / as) : 1, 1 - 1.1 / Math.max(as, 1.1));
+    const relR = M3.mul(M3.tr(turnToward(ub, beta * as)), relB), ur = M3.mv(relR, p.u);
     // the same size in the sky, whichever picture it is round in
     const oR = fB * Math.tan((1 - beta) * as);
-    let lo = Rb * 0.3, hi = Rb * 1.6 + 4;
-    for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (angR(m, oR, fB) < rho) lo = m; else hi = m; }
-    const at = [cB[0] + fB * ur[0] / -ur[2], cB[1] - fB * ur[1] / -ur[2], beta > 0 ? lo : Rb];
-    const V = M3.mul(M3.tr(relR), sightCols(ur));
-    out.push({ ...q, V, Ls: M3.mv(M3.tr(V), L), dec: { U: M3.mul(relR, rT), cam, ref: [cB[0], cB[1], fB], at } });
+    let lo = 0, hi = 2.5 * fB * Math.tan(rho) + 4;
+    for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; if (angR(m, oR, fB) < rho) lo = m; else hi = m; }
+    const at = [cB[0] + fB * ur[0] / -ur[2], cB[1] - fB * ur[1] / -ur[2], lo];
+    q.V = M3.mul(M3.tr(relR), sightCols(ur)); q.Ls = M3.mv(M3.tr(q.V), L);
+    q.dec = { U: M3.mul(relR, rT), cam, ref: [cB[0], cB[1], fB], at };
+    out.push(q);
   }
   return out;
 }
@@ -1956,19 +1922,6 @@ function holeStar(cam, dir, rad, col) {
   R.drawSun(cam.x + p[0] * k, cam.y - p[1] * k, dk, Math.max(2, dk * 0.3), 0, col);
 }
 // the hole to draw on the game screen and how near it is (1 = parked beside it)
-// what the ship's hull and radio receiver let you hear (audio.js, setScene): the drive and the light tunnel on a star
-// trip, and the radio of a place in orbit or in the 3D view. Moons inside a giant's magnetic field hear the giant
-const SOUND_OF = { sol: 'sun', heliopausa: 'helio' };
-const holeSound = id => (holeOf(id).disc ? 'hole:disc' : 'hole');
-function placeSound() {
-  if (S.trip) {
-    if (!S.trip.star) return [null];
-    const hh = holeHere();
-    return hh && hh.k > 0.5 ? [holeSound(hh.id)] : [null];
-  }
-  const id = view.id || S.loc;
-  return holeOf(id) ? [holeSound(id)] : [SOUND_OF[id] || null];
-}
 function holeHere() {
   if (!S.trip) return holeOf(S.loc) ? { id: S.loc, k: 1 } : null;
   if (!S.trip.star) return null;
@@ -2089,71 +2042,22 @@ function obsNow() {
   const d = vsub(o, a), l = vlen(d);
   return l > 40 ? vadd(a, vsc(d, 40 / l)) : o;
 }
+const skyLon = () => 2 * Math.PI * (S.skyOff - 0.25);
 // a direction on the sky map, in the 3D world before the sky's turn (the same steps as the star shader)
 function skyW(s0, lon) {
   const c = Math.cos(lon), sn = Math.sin(lon);
   const x = s0[0] * c + s0[1] * sn, y = -s0[0] * sn + s0[1] * c;
   return [-x, s0[2], -y];
 }
-// the smallest turn that takes direction a onto direction b (rows)
-function rotTo(a, b) {
-  const v = vcross(a, b), c = vdot(a, b);
-  if (c < -0.9999) {
-    const ax = vnorm(Math.abs(a[0]) < 0.9 ? vcross(a, [1, 0, 0]) : vcross(a, [0, 1, 0]));
-    return [0, 1, 2].map(i => [0, 1, 2].map(j => 2 * ax[i] * ax[j] - (i === j ? 1 : 0)));
-  }
-  const k = 1 / (1 + c);
-  return [[v[0] * v[0] * k + c, v[0] * v[1] * k - v[2], v[0] * v[2] * k + v[1]],
-          [v[1] * v[0] * k + v[2], v[1] * v[1] * k + c, v[1] * v[2] * k - v[0]],
-          [v[2] * v[0] * k - v[1], v[2] * v[1] * k + v[0], v[2] * v[2] * k + c]];
-}
-// turns as quaternions, to blend two of them smoothly however far apart
-function quatOf(m) {
-  const tr = m[0][0] + m[1][1] + m[2][2];
-  let q;
-  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; q = [s / 4, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]; }
-  else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const s = Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]) * 2; q = [(m[2][1] - m[1][2]) / s, s / 4, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s]; }
-  else if (m[1][1] > m[2][2]) { const s = Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]) * 2; q = [(m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, s / 4, (m[1][2] + m[2][1]) / s]; }
-  else { const s = Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]) * 2; q = [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, s / 4]; }
-  return q;
-}
-function matOf(q) {
-  const [w, x, y, z] = q;
-  return [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-          [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-          [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
-}
-function slerpRot(A, B, e) {
-  const a = quatOf(A); let b = quatOf(B);
-  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  if (d < 0) { b = b.map(x => -x); d = -d; }
-  let q;
-  if (d > 0.9995) q = a.map((x, i) => lerp(x, b[i], e));
-  else { const th = Math.acos(d), s = Math.sin(th); q = a.map((x, i) => (Math.sin((1 - e) * th) * x + Math.sin(e * th) * b[i]) / s); }
-  const l = Math.hypot(...q); return matOf(q.map(x => x / l));
-}
-const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-// Which way the whole sky faces. In the Solar System only its turn about the pole matters (null).
-// Heading for another star, the ship points at it: its real direction is straight ahead.
-// the turn of the sky that puts a world's stretch of it behind the ship, with a very slow sway
-function skyBehind(id, lon) {
+// the turn of the sky that puts a world's stretch of it behind the ship
+function skyBehind(id, lon = skyLon()) {
   const a = SKYAT[id]; if (!a || !P0C) return null;
-  const f = skyW(skyOfGal(a[0], a[1]), lon), n = skyW(skyOfGal(0, 90), lon), g = a[2] * Math.PI / 180, w = 0.05 * Math.sin(t * 0.013);
+  const f = skyW(skyOfGal(a[0], a[1]), lon), n = skyW(skyOfGal(0, 90), lon), g = a[2] * Math.PI / 180;
   const u = vnorm(vsub(n, vsc(f, vdot(n, f)))), r = vcross(f, u), c = Math.cos(g), k = Math.sin(g);
-  const X = vadd(vsc(r, c), vsc(u, k)), Y = vsub(vsc(u, c), vsc(r, k)), cw = Math.cos(w), sw = Math.sin(w), Zb = vsc(f, -1);
-  return M3.mul(M3.tr(P0C()), [vadd(vsc(X, cw), vsc(Zb, sw)), Y, vsub(vsc(Zb, cw), vsc(X, sw))]);
+  const X = vadd(vsc(r, c), vsc(u, k)), Y = vsub(vsc(u, c), vsc(r, k));
+  return M3.mul(M3.tr(P0C()), [X, Y, vsc(f, -1)]);
 }
-function skyMat(lon = 2 * Math.PI * (skyNow() - 0.25)) {
-  if (!S.trip) return isV2(S.loc) ? S.skyM || null : skyBehind(S.loc, lon);
-  if (!S.trip.star) {
-    const A = skyBehind(S.trip.from, lon), B = skyBehind(S.trip.to, lon);     // the ship slowly turns to its new course
-    return A && B ? slerpRot(A, B, ease(tripP())) : A || B;
-  }
-  const tr = S.trip, u = vnorm(vsub(PX(tr.to), PX(tr.from)));
-  const M1 = rotTo(skyW(u, 2 * Math.PI * (skyNow() - 0.25)), velW());
-  if (!skyTurn) return M1;
-  return slerpRot(tr.m0 || I3, M1, ease(clamp((t - skyTurn.t0) / 7, 0, 1)));
-}
+const skyMat = () => flight().M;
 // Very bright stars get a glow: Alpha Centauri seen from Proxima, the Sun behind you as you leave it,
 // the star ahead as you get there. Magnitudes from each star's real distance from the ship.
 let NEAR = null;
@@ -2238,7 +2142,6 @@ function render() {
   const sl = sunNow(), au = sl.au;
   const lg = clamp(Math.log10(au + 0.3) / 2, 0, 1);
   const M = Math.max(W, H);
-  const sunX = W * 0.5 + L[0] * W * 0.62, sunY = H * 0.5 - L[1] * H * 0.75;
   const hz = ease(hang.z);
   const catOpen = !$('cat').hidden;
   const moving = view.mode === 'viewer' && view.id && (vt.dir !== 0 || vt.k < 1);
@@ -2253,7 +2156,7 @@ function render() {
         const C = camRot(view.pitch, view.yaw), V = M3.mul(view.C0, M3.tr(C));
         const hv = holeOf(view.id) && holeOn();
         // a black hole is looked at through a long lens: the zoom changes the lens, not the size of a globe
-        const cam = { C, lon: view.lon, M: skyMat(view.lon), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
+        const cam = { C, lon: view.lon, M: skyMat(), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
         if (hv) { skyDraw(cam, 0.9, [1, 1, 1], 0.9, 0); holeView(cam, C, view.id); R.finish(0); $('vMsg').hidden = true; F.clear(); return; }
         R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
@@ -2288,15 +2191,17 @@ function render() {
     }
     if (mapOpen && !moving) { mapStep(); MAP.camUpdate(); mapSkyDraw(mapSkyCam()); }
     else { const sA = [lerp(0.85 + lg * 0.45, 0.9, e), tint, lerp(0.8 + lg * 0.4, 0.9, e), betaNow() * (1 - e)]; skyDraw(cam, ...sA); holeMain(cam, sA); }
-    const disk = sl.disk * M, sun = reproj(sunX, sunY);
+    const disk = sl.disk * M, lv = M3.mv(CV.rel, L), sun = lv[2] < -0.03 ? [CV.cx + CV.f * lv[0] / -lv[2], CV.cy - CV.f * lv[1] / -lv[2]] : null;
     const cs = compSun();
-    const Lr = M3.mv(CV.rel, L), shown = shownPoses();
+    const shown = shownPoses();
     // at the Sun, the star is the world ahead of the ship: its glare sits behind the disc
     const solP = mapOpen ? null : shown.find(p => p.id === 'sol');
-    if (solP) R.drawSun(solP.x, solP.y, 1, solP.R * 0.45, 0.24, [1, 0.42, 0.1]);
+    // far away it is only a glare; close to, a disc: one hands over to the other as it grows
+    const solK = solP ? sstep(4, 34, solP.R) : 0;
+    if (solK > 0) R.drawSun(solP.x, solP.y, 1, solP.R * 0.45, 0.24 * solK, [1, 0.42, 0.1]);
     // the Sun grows and shrinks with the camera's zoom, like the worlds beside it (shownPoses)
     const kz = CV.f / focal();
-    if (!mapOpen && !solP && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], disk * kz, (26 + 70 / Math.sqrt(au)) * uiScale() * kz, clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e), (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
+    if (!mapOpen && solK < 1 && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], solP ? Math.min(disk * kz, solP.R) : disk * kz, (26 + 70 / Math.sqrt(au)) * uiScale() * kz, clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e) * (1 - solK) ** 2, (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
     const vl = moving ? lightOf(view.id) : null;
     if (moving && Lv[2] < -0.02 && !vl.none) {
       const sa = vl.au, k = cam.f / -Lv[2];
@@ -2305,23 +2210,20 @@ function render() {
     const lc = tintOf(sl.col);
     let hero = null;
     if (mapOpen) drawChartWorlds();
-    if (moving) hero = shown.find(p => p.id === view.id) || poses().find(p => p.id === view.id);
+    if (moving) hero = shownPoses(true).find(p => p.id === view.id);
     for (const p of shown) {
       if (mapOpen) break;
       if (moving && p.id === view.id) continue;
-      const v = VIEW[p.id] || { a0: 0 };
-      R.drawBody(p.id, p.x, p.y, p.R, { spin: v.a0 - t * 0.004 * (BODIES[p.id].spin || 1), L: p.Ls || Lr, tiltX: p.tx, roll: p.roll != null ? p.roll : 0.45 * (BODIES[p.id].tilt || 0) * Math.PI / 180, expo: 1.0, fade: 1 - e, V: p.V, dec: p.dec, lc });
+      R.drawBody(p.id, p.x, p.y, p.R, { spin: spinOf(p.id), L: p.Ls, B: p.B, expo: p.id === 'sol' ? 2 - sstep(0.1, 1, solK) : 1, fade: (1 - e) * (p.fade == null ? 1 : p.fade) * (p.id === 'sol' ? Math.min(1, solK * 8) : 1), V: p.V, dec: p.dec, lc });
     }
     // the chosen world flies to the middle of the screen and grows, turning to face the viewer's light
     if (hero) {
-      const b = BODIES[hero.id], v = VIEW[hero.id] || { a0: 0 };
-      const hx = lerp(hero.x, view.x, e), hy = lerp(hero.y, view.y, e), hR = Math.exp(lerp(Math.log(hero.R), Math.log(view.R * view.zoom), e));
+            const hx = lerp(hero.x, view.x, e), hy = lerp(hero.y, view.y, e), hR = Math.exp(lerp(Math.log(hero.R), Math.log(view.R * view.zoom), e));
       const cf = clamp((e - 0.45) / 0.55, 0, 1);
       drawCompanions(0, hx, hy, hR, V, Lv, cam.f, cf);
-      const roll0 = hero.roll != null ? hero.roll : 0.45 * (b.tilt || 0) * Math.PI / 180, roll1 = 0.45 * (b.tilt || 0) * Math.PI / 180;
       R.drawBody(hero.id, hx, hy, hR, {
-        spin: lerp(v.a0 - t * 0.004 * (b.spin || 1), view.spin, e), L: norm((hero.Ls || Lr).map((x, i) => lerp(x, Lv[i], e))),
-        tiltX: lerp(hero.tx, view.tx, e), roll: lerp(roll0, roll1, e), expo: 1.0, V: hero.V ? blendRot(hero.V, V, e) : V, dec: hero.dec, flat: e, lc
+        spin: lerp(spinOf(hero.id), view.spin, e), L: norm(hero.Ls.map((x, i) => lerp(x, Lv[i], e))),
+        B: blendRot(hero.B, heroBase(hero.id), e), expo: 1.0, V: blendRot(hero.V, V, e), dec: hero.dec, flat: e, lc
       });
       drawCompanions(1, hx, hy, hR, V, Lv, cam.f, cf);
     }
@@ -2334,24 +2236,26 @@ function render() {
   let burn = 0;
   if (S.trip) {
     const el = Date.now() - S.trip.t0, rem = S.trip.t0 + S.trip.dur - Date.now();
-    if (ek === 'chem' || ek === 'ntr') burn = (el < 3500 ? 1 - el / 3500 * 0.4 : 0) + (rem < 3500 ? 0.9 : 0);
+    if (ek === 'chem' || ek === 'ntr') burn = el < 6500 ? smooth(el / 400) * (1 - 0.35 * el / 6500) * smooth((6500 - el) / 900) : 0;
     else burn = 0.55 * clamp(Math.min(el, rem) / 1500, 0, 1);
   }
+  burn = Math.max(burn, brakeNow());
   for (const o of rocks) { const s = proj(o.p); o.x = s[0]; o.y = s[1]; o.z = s[2]; o.r = s[2] > 0 ? o.rad * o.scale * CV.f / s[2] : 0; }
   if (G && ship) {
     const inside = ck.p > 0.92 ? 3 : 2;
     if (inside !== lookNow) { lookNow = inside; G.setLook(inside, inside === 3 ? { aok: 0.08 } : { aok: 0.3 }); }
     G.setNear(ck.p > 0 ? 0.02 : 0.3, ck.p > 0 ? 3000 : 6000);
     G.setCam(CV.pos, CV.rows, CV.f, CV.cx, CV.cy);
-    // the Sun sits a little ahead of the ship in the usual view; the key light is swung toward the camera so
-    // the side you see first is lit, and fixed in the world, so circling round shows the night side
-    const Lk = norm([L[0], L[1], L[2] + 0.7]);
+    // the key light comes from the Sun; with the Sun beyond the ship it is swung some way round towards us, so that the
+    // side you see is never quite dark
+    const Lk = norm([L[0], L[1] + 0.15 * clamp(-L[2], 0, 1), L[2] + 0.7 + 0.85 * clamp(-L[2], 0, 1)]);
+    // the nearest world lights the ship in its own colour, from wherever it stands
+    const wd = poses().reduce((a, b) => !a || b.rho > a.rho ? b : a, null);
     if (G.gfx() >= 1) {
-      // the world ahead lights the ship in its own colour; on a trip only as it gets close
-      const bc = BODY_COLOR[S.trip ? S.trip.to : S.loc] || [0.6, 0.6, 0.6], mx = Math.max(...bc);
-      G.setLight(M3.mv(M3.tr(Q0), Lk), [1, -0.12, 0.1], bc.map(x => 0.5 + 0.5 * x / mx), S.trip ? 0.3 * tripP() : 1.7);
-    } else G.setLight(M3.mv(M3.tr(Q0), Lk), M3.mv(M3.tr(Q0), norm([0.25, -1, 0.35])), [0.8, 0.72, 0.6], S.trip ? 0.12 : 0.35);
-    const sh = G.ship(); sh.position.y = bobY(); sh.rotation.x = Math.sin(t * 0.37) * 0.012 * (1 - ck.p);
+      const bc = (wd && BODY_COLOR[wd.id]) || [0.6, 0.6, 0.6], mx = Math.max(...bc);
+      G.setLight(M3.mv(M3.tr(Q0), Lk), M3.mv(M3.tr(Q0), norm(vadd(wd ? wd.u : [0.4, -1, 0], [0, -0.12, 0.1]))), bc.map(x => 0.5 + 0.5 * x / mx), wd ? 1.7 * clamp(wd.rho / 0.36, 0, 1.1) : 0);
+    } else G.setLight(M3.mv(M3.tr(Q0), Lk), M3.mv(M3.tr(Q0), norm([0.25, -1, 0.35])), [0.8, 0.72, 0.6], wd ? 0.12 + 0.23 * clamp(wd.rho / 0.36, 0, 1) : 0.12);
+    const sh = G.ship(), T0 = shipT(), Tr = shipTurn(T0); sh.position.set(T0[0] - Tr[0], bobY(), T0[2] - Tr[2]); sh.rotation.set(Math.sin(t * 0.37) * 0.012 * (1 - ck.p), flipNow(), 0);
     // on the way into the seat the camera passes through the pilot's helmet: the pilot steps aside until you are in
     if (sh !== pilotOf.sh) { pilotOf.sh = sh; pilotOf.o = sh.getObjectByName('pilot'); }
     if (pilotOf.o) pilotOf.o.visible = !(ck.p > 0.15 && ck.p < 0.985);
@@ -3002,7 +2906,7 @@ const costChips = c => [['metal', c.metal, S.res.metal, fT], ['ice', c.ice, S.re
   .filter(q => q[1] > 0).map(([n, v, have, f]) => `<span class="chip${have + 1e-9 < v ? ' lack' : ''}">${gly(n)}${f(v)}</span>`).join('');
 function renderHangar(full) {
   const cap = UPG.tank.lv[S.lv.tank - 1].cap;
-  setHTML($('hRes'), [['metal', 'Metal', fT(S.res.metal)], ['prop', 'Propellant', nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' / ' + nf(cap, 0) + ' t'], ['ice', 'Ice', fT(S.res.ice)], ['rare', 'Rare metals', fKg(S.res.rare)]]
+  setHTML($('hRes'), [['prop', 'Propellant', nf(S.res.prop, S.res.prop < 10 ? 1 : 0) + ' / ' + nf(cap, 0) + ' t'], ['ice', 'Ice', fT(S.res.ice)], ['rare', 'Rare metals', fKg(S.res.rare)]]
     .map(([k, l, v]) => `<span class="hr ${k}">${gly(k)}<span><i>${l}</i><b>${v}</b></span></span>`).join(''));
   if (document.activeElement !== $('pName')) $('hName').textContent = S.ship;
   $('hKick').textContent = MODELS[SHIP_ID].name + ' · ' + MODELS[SHIP_ID].kind;
@@ -3432,16 +3336,9 @@ $('bCat').onclick = () => { menu(false); openCat(); };
 const P0 = -0.19;
 const focal = () => Math.max(W, H) / 2;
 const camRot = (pitch, yaw) => M3.mul(M3.Rx(pitch), M3.Ry(-yaw));
-let skyTurn = null; // on departure the ship turns towards its new course
-function skyNow() {
-  if (!skyTurn) return S.skyOff;
-  const k = (t - skyTurn.t0) / 7;
-  if (k >= 1) { skyTurn = null; return S.skyOff; }
-  return S.skyOff - skyTurn.d * (1 - ease(Math.max(0, k)));
-}
 // the sky turns with the 3D camera: rel is how far it has turned from where it starts
 var P0C = () => camRot(P0, 0);
-const mainCam = () => ({ C: M3.mul(CV.rel, camRot(P0, 0)), lon: 2 * Math.PI * (skyNow() - 0.25), M: skyMat(), f: CV.f, x: CV.cx, y: CV.cy });
+const mainCam = () => ({ C: M3.mul(CV.rel, camRot(P0, 0)), lon: skyLon(), M: skyMat(), f: CV.f, x: CV.cx, y: CV.cy });
 
 // ---------- the move between the game and the viewer (k: 0 = game, 1 = viewer) ----------
 const vt = { k: 0, dir: 0, y0: 0, p0: P0, z0: 1, a0: null };
@@ -3617,7 +3514,7 @@ function openViewer(id) {
   const hero = $('cat').hidden && poses().find(p => p.id === id);
   $('vName').textContent = b.name; $('vSub').textContent = b.sub;
   Object.assign(view, { id, mode: 'viewer', back: !$('cat').hidden, x: W / 2, y: H * 0.5, R: fitR(id, W, H), zoom: 1, spin: VIEW[id] ? VIEW[id].a0 : 0, tx: 0.25 }, view.mode === 'cat' && view.id === id ? {} : viewStart());
-  if (hero) { view.spin = (VIEW[id] ? VIEW[id].a0 : 0) - t * 0.004 * (b.spin || 1); vt.k = 0; vt.dir = 1; }
+  if (hero) { view.spin = spinOf(id); vt.k = 0; vt.dir = 1; }
   else { vt.k = 1; vt.dir = 0; }
   const hl = holeOf(id); view.star = null;
   if (hl) holeStartView(id);
@@ -3732,13 +3629,13 @@ addEventListener('keydown', e => { if ((e.key === 'p' || e.key === 'P') && !e.me
 if (location.search.includes('debug')) window.__si = {
   place: list => { pruneRocks(() => false); for (const q of list) { const dir = rayDir(q.sx, q.sy), k = q.z / -vdot(CV.rows[2], dir), p = vadd(CV.pos, vsc(dir, k)), info = ROCKS[q.type] || ROCKS.C, d = q.d;
     addRock({ type: q.type, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * (info.d || 1), d, rad: q.rad || d / 2, scale: 1, p, v: [0, 0, 0], vr: 0.15, x: 0, y: 0, z: -1, r: 0, split: !!q.split, seed: q.seed || 7, state: 'free', spec: q.spec != null ? SPECIMENS[q.spec] : null, photo: !!q.photo, dist: q.photo ? 120 : 0, age: 0, heavy: !!q.heavy }); } },
- depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, view, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
+ shown: () => shownPoses(true), depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, view, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
   // Volume II tests: jump to a place, or start a trip to the stars part-way through
   MAP: () => MAP, R: () => R, mapSkyCam, mapBuild, mapState, mapSelect, mapHere, openViewer, zoomBy,
   goto: (id, lv) => { S.vol2 = true; S.trip = null; S.loc = id; if (!S.visited.includes(id)) S.visited.push(id); if (!S.visited.includes('heliopausa')) S.visited.push('heliopausa'); if (lv) Object.assign(S.lv, lv); $('card').hidden = true; save(); updateHUD(true); prefetch(); },
   star: (to, p) => { S.res.prop = UPG.tank.lv[S.lv.tank - 1].cap; departStar(to); if (S.trip) { S.trip.t0 = Date.now() - p * S.trip.dur; } return S.trip; },
   starCheck, renderMap, earthDays, deepNow, sunNow, betaNow, showCard, showFinale, showEnd,
-  obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, holeHere, holeLevel, setHoleLv: n => { holeLv = n; }, lookAlong, camRot, holeStarDir, canView, noseAt: () => noseAt(), skyW, nearStars, velW, endTurn: () => { skyTurn = null; }, glowLog: () => glowLog,
+  obsNow, skyMat, mainCam: () => mainCam(), PX, tripF, holeHere, holeLevel, setHoleLv: n => { holeLv = n; }, lookAlong, camRot, holeStarDir, canView, noseAt: () => noseAt(), skyW, nearStars, velW, glowLog: () => glowLog,
   // the incremental economy
   mods: o => { Object.assign(S.mods, o); syncMods(); updateHUD(true); }, buyMod, prodRate, prodBase, legacyOf, leaveOutpost, askDepart, modsTotal,
   hold: v => { held = v; }, step: s => { const n = Math.max(1, Math.round(s * 40)); for (let i = 0; i < n; i++) update(s / n); render(); }, FX: () => fx,

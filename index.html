@@ -55,7 +55,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--hot);outline-of
 #top{position:absolute;left:var(--gx);top:calc(var(--gt) + 10px);transition:opacity .4s}
 #place{margin:0;display:flex;align-items:center;gap:10px;font:700 12px/1.3 var(--fh);letter-spacing:calc(.3em * var(--lsk));text-transform:uppercase;color:var(--cream);text-shadow:0 0 6px var(--ink),0 0 2px var(--ink);max-width:calc(50vw - 150px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #place i{font-style:normal;color:var(--verm);font-size:11.5px}
-#ctr{position:absolute;left:50%;top:calc(var(--gt) + 2px);transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;text-align:center;pointer-events:none;text-shadow:0 0 8px var(--ink),0 0 3px var(--ink),0 1px 0 var(--ink);transition:opacity .4s}
+#ctr{position:absolute;left:50%;top:calc(var(--gt) + 2px);transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;text-align:center;pointer-events:none;text-shadow:0 0 8px var(--ink),0 0 3px var(--ink),0 1px 0 var(--ink);transition:opacity .4s,left .45s ease}
 #cMetal{font:700 clamp(24px,3vw,34px)/1 var(--fh);letter-spacing:calc(.05em * var(--lsk));white-space:nowrap}
 #cMetal.bump{animation:cbump .45s}
 @keyframes cbump{0%{color:var(--ochre)}}
@@ -100,10 +100,14 @@ body.noeye #bCk,body:has(#sheetMap:not([hidden])) #bCk{display:none}
 body.travel:not(.peek) #top,body.travel:not(.peek) #bot{opacity:0;pointer-events:none!important;visibility:hidden}
 body.travel:not(.peek) #bot{transform:translateY(20px)}
 body.travel #ctr{opacity:.78}
+/* in the ship panel the metal stays on top, larger, over the ship */
+body.hangar #ctr{left:calc((100vw - var(--pw) - var(--gr)) / 2);opacity:1}
+body.hangar #cMetal{font-size:clamp(32px,3.9vw,46px)}
+body.hangar #cRate{font-size:16px;color:var(--cream)}
 body.travel.peek #hair{display:none}
 body.travel #hint{bottom:calc(var(--gb) + 56px)}
 body.travel:not(.peek):not(.nohud):not(.hangar) #np.live{display:flex}
-body.hangar #top,body.hangar #bot,body.hangar #tr,body.hangar #hair,body.hangar #hint,body.hangar #menu,body.hangar #ctr{opacity:0;pointer-events:none!important;visibility:hidden}
+body.hangar #top,body.hangar #bot,body.hangar #tr,body.hangar #hair,body.hangar #hint,body.hangar #menu{opacity:0;pointer-events:none!important;visibility:hidden}
 body.nohud #top,body.nohud #bot,body.nohud #ctr,body.nohud #hair,body.nohud #hint,body.nohud #toast,body.nohud #storm,body.hangar #storm,body.nohud #tr>:not(#bHud):not(#bShot),body.nohud #menu{opacity:0;pointer-events:none!important;visibility:hidden}
 .m{display:block;height:6px;border:1px solid var(--cream);margin-top:4px}.m u{display:block;height:100%;background:var(--verm)}
 #bMap.pulse{animation:pulse 1.4s steps(2) infinite}
@@ -276,7 +280,7 @@ body.nohud #bHud,#viewer.nohud #vHud,body.nohud #bShot,#viewer.nohud #vShot{opac
 /* the ship panel: the ship on the left, its systems, modules and paint in the column on the right */
 #hangar{position:fixed;inset:0;pointer-events:none;z-index:2}
 #hangar>*{pointer-events:auto}
-#hTop{position:absolute;left:var(--gx);top:var(--gt);max-width:calc(100vw - var(--pw) - var(--gr) - var(--gx) - 30px)}
+#hTop{position:absolute;left:var(--gx);top:var(--gt);max-width:max(150px,calc((100vw - var(--pw) - var(--gr)) / 2 - var(--gx) - 130px))}
 #hKick{font-size:12px}
 #hName{font-size:clamp(20px,2.4vw,28px);overflow-wrap:anywhere}
 #hStats{display:flex;gap:6px 22px;flex-wrap:wrap;margin-top:10px}
@@ -618,7 +622,8 @@ body.nohud #goals,body.hangar #goals,body.travel.peek #goals,body:not(.travel) #
   @keyframes inU{from{transform:translateY(30px);opacity:0}}
   /* the ship sheet keeps one height on every tab, so the ship above it never moves */
   #hPanel{height:56%;max-height:56%}
-  #hTop{right:var(--gr);max-width:none}
+  #hTop{max-width:52vw}
+  body.hangar #ctr{left:auto;right:var(--gr);transform:none;align-items:flex-end}
   #hTop .ti{font-size:clamp(20px,6vw,26px)}
   #hStats{margin-top:8px;flex-wrap:nowrap;gap:18px}
   #hStats b{font-size:14px}
@@ -1055,7 +1060,7 @@ html[data-dark] #card{background:rgba(var(--ink-rgb),.86);box-shadow:0 10px 40px
   <section id="sheetSet" class="panel" hidden aria-label="Settings">
     <div class="ph"><div><p class="k">Ship's computer</p><h2 class="pt">Settings</h2></div><button class="close" aria-label="Close">×</button></div>
     <div class="sw"><div><p><b>Music</b></p><p class="note">Ambient and deep techno, composed by the ship.</p></div><button id="swMusic" class="tog" role="switch" aria-checked="true" aria-label="Music">ON</button></div>
-    <div class="sw"><div><p><b>Sound effects</b></p><p class="note">Beams, captures, alarms, the Sun and black holes.</p></div><button id="swSfx" class="tog" role="switch" aria-checked="true" aria-label="Sound effects">ON</button></div>
+    <div class="sw"><div><p><b>Sound effects</b></p><p class="note">Beams, captures, letters and alarms.</p></div><button id="swSfx" class="tog" role="switch" aria-checked="true" aria-label="Sound effects">ON</button></div>
     <div class="sw"><div><p><b>Vibration</b></p><p class="note" id="vibeNote"></p></div><button id="swVibe" class="tog" role="switch" aria-checked="true" aria-label="Vibration">ON</button></div>
     <div class="sw"><div style="flex:1"><p><b>Interface</b></p><p class="note" id="uiNote"></p><div class="uis" id="uiPick" role="radiogroup" aria-label="Interface style"></div></div></div>
     <div class="sw"><div><p><b>Graphics</b></p><p class="note" id="gfxNote"></p></div><button id="swGfx" class="tog wide" aria-label="Graphics">AUTO</button></div>
