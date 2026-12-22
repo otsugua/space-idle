@@ -254,6 +254,11 @@ export function createMap3D(G, R) {
   const toGal = v => [G2S[0] * v[0] + G2S[3] * v[1] + G2S[6] * v[2], G2S[1] * v[0] + G2S[4] * v[1] + G2S[7] * v[2], G2S[2] * v[0] + G2S[5] * v[1] + G2S[8] * v[2]];
   const srho = d => 3.1 * Math.sqrt(d);
   const sPos = (g3, d) => { const k = srho(d) / Math.max(d, 1e-6); return V(g3[0] * d * k, g3[2] * d * k, -g3[1] * d * k); };
+  // where a world's star really is on the sky, in the galaxy's frame
+  const sx = a => (a[0] < 0 || Object.is(a[0], -0) ? -1 : 1) * (Math.abs(a[0]) + a[1] / 60 + a[2] / 3600);
+  const galOf = id => { const b = BODIES[id]; const ra = sx(b.ra) * 15 * D2R, de = sx(b.dec) * D2R; const eq = [Math.cos(de) * Math.cos(ra), Math.cos(de) * Math.sin(ra), Math.sin(de)];
+    const E2G = [[-0.0548755604, -0.8734370902, -0.4838350155], [0.4941094279, -0.4448296300, 0.7469822445], [-0.8676661490, -0.1980763734, 0.4559837762]];
+    return E2G.map(r => r[0] * eq[0] + r[1] * eq[1] + r[2] * eq[2]); };
   function buildStars(st) {
     const g = new THREE.Group(), holo = view.style === 2;
     const C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c, ...PAL };
@@ -279,10 +284,6 @@ export function createMap3D(G, R) {
     // the destinations
     const dest = { proxb: 'Proxima Centauri', barnb: 'Barnard\u2019s Star', epserib: 'Epsilon Eridani', tauf: 'Tau Ceti', trap1e: 'TRAPPIST-1' };
     for (const e of EXTRA) { const l = e.l * D2R, b = e.b * D2R; pushStar([Math.cos(b) * Math.cos(l), Math.cos(b) * Math.sin(l), Math.sin(b)], e.ly, e.V, e.K); }
-    const sx = a => (a[0] < 0 || Object.is(a[0], -0) ? -1 : 1) * (Math.abs(a[0]) + a[1] / 60 + a[2] / 3600);
-    const galOf = id => { const b = BODIES[id]; const ra = sx(b.ra) * 15 * D2R, de = sx(b.dec) * D2R; const eq = [Math.cos(de) * Math.cos(ra), Math.cos(de) * Math.sin(ra), Math.sin(de)];
-      const E2G = [[-0.0548755604, -0.8734370902, -0.4838350155], [0.4941094279, -0.4448296300, 0.7469822445], [-0.8676661490, -0.1980763734, 0.4559837762]];
-      return E2G.map(r => r[0] * eq[0] + r[1] * eq[1] + r[2] * eq[2]); };
     for (const [id, nm] of Object.entries(dest)) {
       const b = BODIES[id]; if (!b || b.ra == null) continue;
       const P = sPos(galOf(id), b.ly);
@@ -296,6 +297,45 @@ export function createMap3D(G, R) {
     // the Sun
     list.push({ p: [0, 0, 0], c: [1, 0.92, 0.75], s: 26 });
     label('The Sun', V(0, 0.55, 0), 'here', 'and every planet you have visited');
+    picks.push({ id: 'heliopausa', p: V(0, 0, 0), w: 0 }, { id: '@here', p: V(0, 0, 0), w: 0 });
+    g.add(points(list, 1, true));
+    return g;
+  }
+
+  // ---------- a pack's worlds: true directions from the Sun, distances on a logarithmic scale (4 to 12 million light-years) ----------
+  const xrho = ly => ly <= 3e4 ? 2.4 + 2.7 * Math.log10(Math.max(ly, 3) / 3) : 13.2 + Math.log10(ly / 3e4);   // squeezed beyond the galaxy's edge
+  function buildExtra(st) {
+    const g = new THREE.Group(), C = { cream: 0xf2e8d3, verm: 0xe0592f, slate: 0x7c8a9c, ...PAL }, list = [];
+    const names = { 10: '10 ly', 100: '100', 1000: '1,000', 10000: '10,000', 1e7: '10 million light-years' };
+    for (const r of [10, 100, 1000, 10000, 1e7]) {
+      const q = xrho(r); g.add(ribbon(circle(V(0, 0, 0), q, 200), lineMat(C.slate, 0.8, 0.4, 0.1, 0.18), true)); label(names[r], V(q * -0.87, 0, q * -0.49), 'au');
+    }
+    // a scatter of faint stars in the plane, so the disc of the galaxy can be read
+    let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 900; k++) { const a = rnd() * 6.283, d = Math.pow(10, 1 + rnd() * 3.4), q = xrho(d), y = (rnd() + rnd() + rnd() - 1.5) * 0.5; list.push({ p: [Math.cos(a) * q, y, Math.sin(a) * q], c: [0.2, 0.19, 0.17], s: 1.6 + rnd() * 1.6 }); }
+    for (const id of st.extra || []) {
+      const b = BODIES[id], u = galOf(id), q = xrho(b.ly), P = V(u[0] * q, u[2] * q, -u[1] * q), sel = st.sel === id, here = st.here === id, vis = st.visited.includes(id), r = b.R ? 0.34 + 0.02 * Math.min(9, b.R / 1000) : 0.3;
+      if (LOOK[id]) g.add(ball(P, r, id, b.tilt || 0));
+      else {   // a black hole: a dark disc in a ring of light
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r * 0.8, 32, 16), new THREE.MeshBasicMaterial({ color: 0x000000 })); m.position.copy(P); g.add(m);
+        for (const [k, w, o] of [[1.02, 2.6, 1], [1.4, 1.6, 0.7], [1.75, 1, 0.45]]) { const c = circle(V(0, 0, 0), r * k, 60).map(v => V(P.x + v.x, P.y + v.z * 0.24, P.z + v.z)); g.add(ribbon(c, lineMat(0xffb060, w, o), true)); }
+      }
+      label(b.name, P.clone().add(V(0, r + 0.22, 0)), here ? 'here' : (sel ? 'sel ' : '') + (vis ? 'vis' : 'un'), `${sel && b.film ? b.film.title + ' \u00b7 ' : ''}${b.ly >= 1e6 ? (b.ly / 1e6).toFixed(0) + ' million ly' : b.ly.toLocaleString('en-GB') + ' ly'}`);
+      picks.push({ id, p: P.clone(), w: 1 });
+      if (here) picks.push({ id: '@here', p: P.clone(), w: 0 });
+      // a stem down to the plane of the galaxy
+      g.add(ribbon([P, V(P.x, 0, P.z)], lineMat(sel ? C.verm : C.cream, 0.9, sel ? 0.9 : 0.4)));
+      g.add(ribbon(circle(V(P.x, 0, P.z), 0.14, 24), lineMat(sel ? C.verm : C.cream, 1, sel ? 0.9 : 0.5), true));
+      if (sel && !here) { const pts = []; for (let k = 0; k <= 60; k++) { const f = k / 60; pts.push(V(P.x * f, P.y * f + Math.sin(Math.PI * f) * 0.6, P.z * f)); } g.add(ribbon(pts, lineMat(C.verm, 2.2, 1, 0.3, 0.18))); }
+    }
+    list.push({ p: [0, 0, 0], c: [1, 0.92, 0.75], s: 26 });
+    // you, when you are at one of the game's real stars: there, not at the Sun
+    const hb = BODIES[st.here], away = hb && hb.ly && hb.ra;
+    if (away && !(st.extra || []).includes(st.here)) {
+      const u = galOf(st.here), q = xrho(hb.ly), P = V(u[0] * q, u[2] * q, -u[1] * q);
+      list.push({ p: [P.x, P.y, P.z], c: [1, 0.8, 0.6], s: 14 }); label(hb.name, P.clone().add(V(0, -0.75, 0)), 'here', '');
+    }
+    label('The Sun', V(0, 0.95, 0), away ? '' : 'here', '');
     picks.push({ id: 'heliopausa', p: V(0, 0, 0), w: 0 }, { id: '@here', p: V(0, 0, 0), w: 0 });
     g.add(points(list, 1, true));
     return g;
@@ -408,7 +448,7 @@ export function createMap3D(G, R) {
     for (const k of Object.keys(groups)) if (groups[k] && groups[k].isObject3D) scene.remove(groups[k]);
     labels.forEach(l => l.el.remove()); labels.length = 0; picks.length = 0;
     groups = {}; bodies.length = 0;
-    const g = view.scale === 'sun' ? buildSun(st) : view.scale === 'stars' ? buildStars(st) : buildGalaxy(st);
+    const g = view.scale === 'sun' ? buildSun(st) : view.scale === 'stars' ? buildStars(st) : view.scale === 'extra' ? buildExtra(st) : buildGalaxy(st);
     groups.main = g; scene.add(g); built = true;
   }
   // the camera for this frame: the main renderer needs it first, to paint the worlds where this layer expects them

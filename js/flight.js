@@ -77,7 +77,7 @@ const part = (a, b, e) => mv(slerpRot(I3, rotTo(a, b), e), a);      // from dire
 const frame = (a, b) => { const y = unit(add(b, sc(a, -dot(a, b)))); return [a, y, cross(a, y)]; };
 
 // ---------- the orbits ----------
-const ZETA = 45 * DEG;              // the angle between the sunlight and the orbit's axis
+const ZETA = 45 * DEG;              // the angle between the sunlight and the orbit's axis (env.zeta(id): a world's own)
 const ECC = 0.15;                   // how oval the orbit is
 const W0 = 0.4 * DEG, W0M = 0.22 * DEG;  // how fast the ship goes round at its farthest: a turn takes about eleven minutes, twenty at a moon
 const TA = 11, TB = 12;              // the capture: this long before and after the arrival (seconds)
@@ -87,23 +87,31 @@ const SIDE = { terra: 45, mercurio: 38, venus: 54, marte: 41, ceres: 50, jupiter
 const SETTLE = { venus: -38, mercurio: -20 };
 
 // env: N (the nose), parent(id), sys(id), body(id) -> its angular radius from orbit (0: nothing to orbit),
-// parentR(moon) -> the planet's angular radius seen from its moon, sky(id) -> the sky's turn at that world, starSky(trip), calm
-function axis(env, id) {
-  const er = unit(cross(env.N, [0, 1, 0])), eu = cross(er, env.N), k = (id === 'up' ? 90 : SIDE[env.sys(id)] || 45) * DEG;
+// parentR(moon) -> the planet's angular radius seen from its moon, sky(id) -> the sky's turn at that world, starSky(trip), calm;
+// optional, for worlds that bring their own: side(id), zeta(id), settle(id), rise(id) (degrees), moons(id) -> [{ id, psi, lift, r }] seen from the world
+export function axis(env, id) {
+  const er = unit(cross(env.N, [0, 1, 0])), eu = cross(er, env.N), k = (id === 'up' ? 90 : (env.side && env.side(id)) || SIDE[env.sys(id)] || 45) * DEG;
   return unit(add(sc(er, -Math.cos(k)), sc(eu, Math.sin(k))));
 }
 const sizeAt = th => (1 - ECC * Math.cos(th)) / (1 - ECC);          // how much larger the world looks than on the day side
-const sunAt = (env, id, n, th) => id === 'sol' ? env.N : mv(rotAx(n, -th), add(sc(n, Math.cos(ZETA)), sc(env.N, -Math.sin(ZETA))));
+const zeta = (env, id) => { const z = env.zeta && env.zeta(id); return z ? z * DEG : ZETA; };
+const sunAt = (env, id, n, th) => id === 'sol' ? env.N : mv(rotAx(n, -th), add(sc(n, Math.cos(zeta(env, id))), sc(env.N, -Math.sin(zeta(env, id)))));
 const FARSUN = unit([-0.8, 0.3, 0.5]);                              // where there is no world to orbit
 const TILT = 5 * DEG;                                               // the planet passes a little off the moon's middle
 const parentAt = (env, n, psi) => add(sc(mv(rotAx(n, -psi), env.N), Math.cos(TILT)), sc(n, Math.sin(TILT)));
-const settle = id => (SETTLE[id] != null ? SETTLE[id] : -12) * DEG;
+const settle = (env, id) => { const s = env.settle && env.settle(id); return (s != null ? s : SETTLE[id] != null ? SETTLE[id] : -12) * DEG; };
+// a small moon seen from the world it circles: psi degrees ahead of the nose when the ship settles, lift degrees above its orbit
+const moonAt = (env, id, n, m, th) => add(sc(mv(rotAx(n, -(m.psi * DEG + th - settle(env, id))), env.N), Math.cos(m.lift * DEG)), sc(n, Math.sin(m.lift * DEG)));
+const moonsOf = (env, id) => (env.moons && env.moons(id)) || [];
 // the planet is just rising over the moon's edge as the ship settles
-const psi0Of = (env, id) => env.body(id) + 0.35 * env.parentR(id) - 0.5 * DEG - settle(id);
+const psi0Of = (env, id) => {
+  const r = env.rise && env.rise(id);                               // or where a world says: degrees ahead of the nose
+  return (r != null ? r * DEG : env.body(id) + 0.35 * env.parentR(id) - 0.5 * DEG) - settle(env, id);
+};
 
 // the ship's place in its orbit: th the angle along it, K0 the sky's turn at th = 0
 export function homeNav(env, id) {
-  const has = env.body(id) > 0, nav = { id, th: has ? settle(id) : 0, K0: env.sky(id), age: 99, a: 0 };
+  const has = env.body(id) > 0, nav = { id, th: has ? settle(env, id) : 0, K0: env.sky(id), age: 99, a: 0 };
   if (env.parent(id)) { nav.psi0 = psi0Of(env, id); nav.Qp0 = I3; }
   return nav;
 }
@@ -120,6 +128,7 @@ export function orbitState(nav, env) {
   if (!has) return out;
   const s = sizeAt(th), r = 1 / Math.sin(env.body(id));
   if (nav.psi0 != null) out.bodies.push({ id: env.parent(id), u: parentAt(env, n, nav.psi0 + th), r: 1 / Math.sin(env.parentR(id)), Q: mul(G, nav.Qp0), z: 0 });
+  for (const m of moonsOf(env, id)) out.bodies.push({ id: m.id, u: moonAt(env, id, n, m, th), r: m.r, Q: G, z: 0 });
   out.bodies.push({ id, u: env.N, r: r / s, Q: G, z: 1 });
   return fin(out);
 }
@@ -143,7 +152,7 @@ function planOf(trip, env) {
   const nA = axis(env, hasA ? A : 'up'), nB = axis(env, hasB || B === 'heliopausa' ? B : 'up');
   const Kd = un9(d.K), Ld = unit(d.L), Qd = d.Q ? un9(d.Q) : I3, up = d.up && unit(d.up), Qpd = d.Qp ? un9(d.Qp) : I3;
   // where on its orbit the ship comes in, and where it settles: the swing between the two is the capture
-  let ths = hasB ? settle(B) : 0, thc = ths;
+  let ths = hasB ? settle(env, B) : 0, thc = ths;
   if (toP) {   // the planet is already in the sky, at a known angle from the Sun: come in where that angle is right
     thc = -Math.acos(clamp(-dot(up, Ld) / Math.sin(ZETA), -1, 1));
     if (ths < thc + 12 * DEG) ths = thc + (env.calm ? 0 : 12 * DEG);
@@ -201,6 +210,7 @@ export function tripState(trip, env, el) {
     else if (calm) { const f = 1 - smooth(el / 2.5); if (f > 0) out.bodies.push({ id: A, u: N, r: p.d.r, Q: p.Qd, z: 3, fade: f }); }
     else out.bodies.push({ id: A, ...leaving(N, wA, N, p.d.r, el, p.star ? 7 : 8.5, p.star), Q: mul(D, p.Qd), z: 3 });
   }
+  if (p.hasA && !calm) for (const m of moonsOf(env, A)) out.bodies.push({ id: m.id, ...leaving(N, wA, mv(D, moonAt(env, A, p.nA, m, p.d.th)), m.r, el, 8, false), Q: mul(D, p.Qd), z: 2 });
   // the planet of the moon left behind
   if (p.PA && p.up && !p.toP && !p.same) {
     if (calm) { const f = 1 - smooth(el / 2.5); if (f > 0) out.bodies.push({ id: p.PA, u: p.up, r: p.d.rp, Q: p.Qpd, z: 2, fade: f }); }
@@ -214,6 +224,10 @@ export function tripState(trip, env, el) {
     out.bodies.push({ id: B, u: unit(part(mv(D, p.up), N, cr)), r: Math.exp(lerp(Math.log(p.d.rp), Math.log(rB / s), smooth(el / T))), Q: mul(G, slerpRot(mul(D, p.Qpd), Q1, cr)), z: 1 });
   } else if (rem < far) {
     out.bodies.push({ id: B, u: B === 'sol' ? out.L : N, r: rB / s * ahead(rem, far), Q: rotAx(p.nB, -th), z: 1 });
+  }
+  for (const m of moonsOf(env, B)) {
+    const h = (Math.max(0, rem - ta) / Math.min(20, T / 9)) ** 2, v = add(sc(moonAt(env, B, p.nB, m, th), m.r), sc(N, m.r * h));
+    out.bodies.push({ id: m.id, u: unit(v), r: len(v), Q: rotAx(p.nB, -th), z: 0 });
   }
   // its planet, when it is a moon
   if (p.PB) {

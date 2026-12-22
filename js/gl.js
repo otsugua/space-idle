@@ -53,6 +53,7 @@ async function picture(url) {
     const im = new Image(), u = URL.createObjectURL(b); im.src = u; await im.decode(); setTimeout(() => URL.revokeObjectURL(u), 5000); return im;
   } finally { clearTimeout(to); }
 }
+const NIGHT = [1, 0.72, 0.38, 0], CLOUD = [0.955, 0.965, 0.98];   // city lights and clouds, unless a world has its own
 export const BODY_COLOR = {
   terra: [0.2, 0.35, 0.6], lua: [0.55, 0.55, 0.55], venus: [0.9, 0.85, 0.7], marte: [0.75, 0.45, 0.3], mercurio: [0.55, 0.52, 0.5],
   ceres: [0.3, 0.3, 0.3], jupiter: [0.8, 0.7, 0.55], io: [0.85, 0.75, 0.4], europa: [0.8, 0.75, 0.65], ganimedes: [0.5, 0.47, 0.42],
@@ -80,6 +81,7 @@ function kelvinRGB(k) {
   return [r, g, b].map(x => Math.min(255, Math.max(0, x)) / 255);
 }
 
+const HERE = 0.12;
 export function createGL(canvas) {
   let gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
   if (!gl) return null;
@@ -97,6 +99,7 @@ export function createGL(canvas) {
   const packs = []; let hdOn = false; const noHD = new Set(), noMap = new Set();
   let mot = { v: [1, 0, 0], b: 0 }; // the ship's motion through the sky, for light-speed effects
   let obs = [0, 0, 0];               // where the ship is among the stars (light-years, on the sky map)
+  let here = HERE;
   // looks: the sky and the planets are printed in four-colour process, like space photographs in 1970s books
   let skyM = 1; // sky: 0 the old print inks, 1 four-colour process, 2 finer inks
   let real = 1; // planets: 0 the old print inks, 1 four-colour process, 2 photographic
@@ -153,7 +156,7 @@ export function createGL(canvas) {
     progs.post = program(VS_QUAD, PRINT_FS);
     progs.bright = program(VS_QUAD, BRIGHT_FS); progs.blur = program(VS_QUAD, BLUR_FS);
     { const tp = gl.createProgram(); gl.attachShader(tp, compile(gl.VERTEX_SHADER, TRAIL_VS)); gl.attachShader(tp, compile(gl.FRAGMENT_SHADER, PREC + TRAIL_FS)); gl.linkProgram(tp);
-      progs.trail = { p: tp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uZoom', 'uPivot', 'uSpin', 'uSeg', 'uWid'].map(k => [k, gl.getUniformLocation(tp, k)])),
+      progs.trail = { p: tp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uHere', 'uZoom', 'uPivot', 'uSpin', 'uSeg', 'uWid'].map(k => [k, gl.getUniformLocation(tp, k)])),
         aPos: gl.getAttribLocation(tp, 'aPos'), aSize: gl.getAttribLocation(tp, 'aSize'), aMag: gl.getAttribLocation(tp, 'aMag'), aCol: gl.getAttribLocation(tp, 'aCol'), aK: gl.getAttribLocation(tp, 'aK') }; }
     { const wp = gl.createProgram(); gl.attachShader(wp, compile(gl.VERTEX_SHADER, WARP_VS)); gl.attachShader(wp, compile(gl.FRAGMENT_SHADER, PREC + WARP_FS)); gl.linkProgram(wp);
       progs.warp = { p: wp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uCam', 'uVel', 'uK', 'uT', 'uGain', 'uDpr'].map(k => [k, gl.getUniformLocation(wp, k)])),
@@ -162,7 +165,7 @@ export function createGL(canvas) {
     const sp = gl.createProgram();
     gl.attachShader(sp, compile(gl.VERTEX_SHADER, STAR_VS)); gl.attachShader(sp, compile(gl.FRAGMENT_SHADER, PREC + STAR_FS));
     gl.linkProgram(sp);
-    progs.star = { p: sp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uSpk', 'uSpkS'].map(k => [k, gl.getUniformLocation(sp, k)])),
+    progs.star = { p: sp, u: Object.fromEntries(['uRes', 'uC', 'uF', 'uLon', 'uCam', 'uGain', 'uDpr', 'uVel', 'uBeta', 'uObs', 'uHere', 'uSpk', 'uSpkS'].map(k => [k, gl.getUniformLocation(sp, k)])),
       aPos: gl.getAttribLocation(sp, 'aPos'), aSize: gl.getAttribLocation(sp, 'aSize'), aMag: gl.getAttribLocation(sp, 'aMag'), aCol: gl.getAttribLocation(sp, 'aCol') };
     genProgs = {};
     // céu: 2048x1024, gerado aos poucos
@@ -472,7 +475,7 @@ export function createGL(canvas) {
     gl.enableVertexAttribArray(pr.aMag); gl.vertexAttribPointer(pr.aMag, 1, gl.FLOAT, false, 36, 20);
     gl.enableVertexAttribArray(pr.aCol); gl.vertexAttribPointer(pr.aCol, 3, gl.FLOAT, false, 36, 24);
     camU(pr, cam); gl.uniform1f(pr.u.uGain, gain); gl.uniform1f(pr.u.uDpr, 0.5); lastCam = cam;
-    gl.uniform3fv(pr.u.uVel, mot.v); gl.uniform1f(pr.u.uBeta, mot.b); gl.uniform3fv(pr.u.uObs, obs);
+    gl.uniform3fv(pr.u.uVel, mot.v); gl.uniform1f(pr.u.uBeta, mot.b); gl.uniform3fv(pr.u.uObs, obs); gl.uniform1f(pr.u.uHere, here);
     gl.uniform1f(pr.u.uSpk, art.spk); gl.uniform1f(pr.u.uSpkS, art.spk > 0 ? art.spkS : 1);
     const streak = art.zoom > 0.002 || Math.abs(art.spin) > 0.002;
     if (streak) gl.drawArrays(gl.POINTS, stars.nBase, stars.n - stars.nBase);
@@ -487,7 +490,7 @@ export function createGL(canvas) {
       gl.enableVertexAttribArray(tp.aCol); gl.vertexAttribPointer(tp.aCol, 3, gl.FLOAT, false, 44, 24);
       gl.enableVertexAttribArray(tp.aK); gl.vertexAttribPointer(tp.aK, 2, gl.FLOAT, false, 44, 36);
       camU(tp, cam); gl.uniform1f(tp.u.uGain, gain); gl.uniform1f(tp.u.uDpr, dpr);
-      gl.uniform3fv(tp.u.uVel, mot.v); gl.uniform1f(tp.u.uBeta, mot.b); gl.uniform3fv(tp.u.uObs, obs);
+      gl.uniform3fv(tp.u.uVel, mot.v); gl.uniform1f(tp.u.uBeta, mot.b); gl.uniform3fv(tp.u.uObs, obs); gl.uniform1f(tp.u.uHere, here);
       gl.uniform1f(tp.u.uZoom, art.zoom);
       gl.uniform2f(tp.u.uPivot, art.pivot[0] * dpr, H - art.pivot[1] * dpr); gl.uniform1f(tp.u.uSpin, art.spin);
       gl.uniform1f(tp.u.uSeg, trails.seg); gl.uniform1f(tp.u.uWid, art.wid);
@@ -595,6 +598,7 @@ export function createGL(canvas) {
     gl.uniform1f(pr.u.uExpo, (o.expo || 1) * (e.photo ? MAPS[id].k : 1)); gl.uniform1f(pr.u.uFade, o.fade == null ? 1 : o.fade); gl.uniform1f(pr.u.uAmb, o.amb || 0.012);
     if (pr.u.uTime) gl.uniform1f(pr.u.uTime, performance.now() / 1000 + (self.__sunT || 0));
     if (pr.u.uSeed) gl.uniform3fv(pr.u.uSeed, L.seed || [0, 0, 0]);
+    if (L.aux) { gl.uniform4fv(pr.u.uNite, L.night || NIGHT); gl.uniform3fv(pr.u.uCloud, L.cloud || CLOUD); }
     gl.uniform3fv(pr.u.uLc, o.lc || [1, 1, 1]);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     return true;
@@ -734,7 +738,8 @@ export function createGL(canvas) {
     size: () => [W, H], skyDone: () => !!(sky && sky.done),
     setSky: n => { if ((n > 0) !== (skyM > 0) && sky) { sky.row = 0; sky.done = false; } skyM = n; },
     setMotion: (v, b) => { mot = { v, b: Math.min(0.995, Math.max(0, b)) }; },
-    setObs: p => { obs = p; },
+    // where the sky is seen from; stars nearer than this (light-years) are the one you are at, drawn as the Sun
+    setObs: (p, near) => { obs = p; here = near || HERE; },
     setArt: o => { art = Object.assign(art, o); }, getArt: () => art,
     // a planet's map, read back small for other renderers (the 3D chart)
     pin: ids => { pins = new Set(ids); },

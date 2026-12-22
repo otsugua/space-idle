@@ -865,7 +865,7 @@ void main(){
 export const STAR_VS = `
 attribute vec4 aPos; attribute float aSize; attribute float aMag; attribute vec3 aCol;
 uniform vec2 uRes; uniform vec2 uC; uniform float uF; uniform float uLon; uniform mat3 uCam; uniform float uGain; uniform float uDpr;
-uniform vec3 uVel; uniform float uBeta; uniform vec3 uObs; uniform float uSpkS;
+uniform vec3 uVel; uniform float uBeta; uniform vec3 uObs; uniform float uSpkS; uniform float uHere;
 varying vec3 vCol; varying float vS; varying float vP;
 void main(){
   gl_Position=vec4(2.,2.,2.,1.); vCol=vec3(0.); vS=0.; vP=1.;
@@ -874,7 +874,7 @@ void main(){
     // a star at its real distance (aPos: where it is, in light-years; w: the distance its magnitude is given at).
     // Seen from somewhere else it sits in another direction, brighter or fainter by the square of the distance.
     vec3 q=aPos.xyz-uObs; float d=length(q);
-    if(d<1e-5) return;                       // the star you are at: drawn as the Sun
+    if(d<uHere) return;                      // the star you are at: drawn as the Sun
     s0=q/d;
     float m=aMag+5.*0.30103*log2(d/aPos.w);
     size=m<=2.6?clamp(22.-5.*m,10.,70.):max(2.,8.-1.6*(m-2.6));
@@ -1182,6 +1182,7 @@ uniform vec3 uAtm; uniform float uAtmStr; uniform float uAtmTh; uniform vec3 uHa
 uniform vec4 uOpt; // x: modo (0 normal,1 sem atmosfera,2 gigante) y: relevo z: aux w: escurecimento do limbo
 uniform vec4 uRing; // interior, exterior, tipo, detalhe
 uniform float uExpo; uniform float uFade; uniform float uAmb; uniform float uReal; uniform vec3 uLc; uniform float uTime;
+uniform vec4 uNite; uniform vec3 uCloud; // the lights of the night side (w: how much of them shows by day); the clouds' colour
 uniform vec3 uSeed;
 // ---- the Sun's activity: the active regions are the same sunspot groups its surface map was painted with ----
 void region(int i,out vec3 c,out vec3 e,out vec3 h){
@@ -1468,10 +1469,10 @@ void main(){
       float sp=(pow(hd,420.)*0.42+pow(hd,60.)*0.13)*ax.b*(1.-cl);
       col+=vec3(1.,0.95,0.86)*sp*smoothstep(0.,0.2,ndl0);
       float clit=clamp((ndl0+0.05)/1.05,0.,1.); clit=pow(clit,0.8);
-      vec3 cc=vec3(0.955,0.965,0.98)*(0.8+0.2*cl0)*(1.+clamp((cl0-cu)*1.1,-0.4,0.22));
+      vec3 cc=uCloud*(0.8+0.2*cl0)*(1.+clamp((cl0-cu)*1.1,-0.4,0.22));
       col=mix(col,cc*clit,cl);
       float night=1.-smoothstep(-0.18,0.04,ndl0);
-      col+=vec3(1.,0.72,0.38)*ax.g*night*(1.-cl*0.85)*1.3;
+      col+=uNite.rgb*ax.g*mix(night,1.,uNite.a)*(1.-cl*0.85)*1.3;
     }
     float fres=pow(1.-n.z,2.4);
     float alit=clamp((ndl0+0.3)/1.3,0.,1.);
@@ -1564,7 +1565,7 @@ void main(){
 export const TRAIL_VS = `
 attribute vec4 aPos; attribute float aSize; attribute float aMag; attribute vec3 aCol; attribute vec2 aK;
 uniform vec2 uRes; uniform vec2 uC; uniform float uF; uniform float uLon; uniform mat3 uCam; uniform float uGain; uniform float uDpr;
-uniform vec3 uVel; uniform float uBeta; uniform vec3 uObs;
+uniform vec3 uVel; uniform float uBeta; uniform vec3 uObs; uniform float uHere;
 uniform float uZoom; uniform vec2 uPivot; uniform float uSpin; uniform float uSeg; uniform float uWid;
 varying vec3 vCol; varying vec2 vQ;
 // the light tunnel: a star's light swept back along the sky towards the way the ship is going (uVel),
@@ -1581,7 +1582,7 @@ void main(){
   vec3 s0=aPos.xyz; float size=aSize; vec3 col=aCol;
   if(aPos.w>0.){
     vec3 q=aPos.xyz-uObs; float d=length(q);
-    if(d<1e-5) return;
+    if(d<uHere) return;
     s0=q/d;
     float m=aMag+5.*0.30103*log2(d/aPos.w);
     size=m<=2.6?clamp(22.-5.*m,10.,70.):max(2.,8.-1.6*(m-2.6));

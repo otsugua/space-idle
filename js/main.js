@@ -5,8 +5,9 @@ import { brightStars, N_BRIGHT, EXTRA, skyOfGal, skyOfEq, G2S, E2S } from './cat
 import { FAMILIES, SPECIMENS, TIERS, BONUS, REG_NAMES, SPEC_INK, inRegion, drawSpec, specSprite } from './specimens.js';
 import { plan, playSeconds, sysOf, helioA, dryMass, deltaVMax } from './orbits.js';
 import { createGL, LOOK, M3, BODY_COLOR } from './gl.js';
+import { BODY_GLSL } from './shaders.js';
 import * as F from './fg.js';
-import { homeNav, stepNav, orbitState, leaveFrom, tripState, arriveNav, rotTo } from './flight.js';
+import { homeNav, stepNav, orbitState, leaveFrom, tripState, arriveNav, rotTo, rotAx, axis } from './flight.js';
 import { create3D, MODELS } from './w3d.js';
 // the Lark: its hull, the parts that change with each system's level, the modules in its sockets, the cockpit and the pilot
 import { STAGES, stageOf } from './ships.js';
@@ -16,6 +17,13 @@ import './crew.js';
 import './cabin.js';
 import { createMap3D, setMapPal } from './map3d.js';
 import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
+
+// an optional pack of extra worlds (pack.js): the game does without it when the file isn't there
+const PACK = await import('./pack.js').then(m => m.default, () => null);
+if (PACK) PACK.install({ BODIES, WORLD, REGIONS, LOOK, BODY_COLOR, BODY_GLSL });
+// its worlds, nearest first; a few circle a giant planet that hangs in their sky
+const XT = PACK ? PACK.ids : [], inX = id => XT.includes(id);
+const parentOf = id => { const b = BODIES[id]; return b.kind === 'moon' || (b.film && b.parent) ? b.parent : null; };
 
 {
 const $ = id => document.getElementById(id);
@@ -94,6 +102,11 @@ function load(d) {
   // before the modules: what you had counts as made, and a legacy for every world already visited
   if (o.v < 4) { o.mods = {}; o.life = o.res.metal || 0; o.legacy = Math.max(0, (o.visited.length - 1) * 5); o.outposts = []; o.v = 4; }
   o.mods = { ...(s.mods || o.mods || {}) }; o.outposts = s.outposts || o.outposts || [];
+  // a save from a copy with other worlds: those this one doesn't have are kept aside, and you are back at the last one it knows
+  const seenAll = [...new Set([...o.visited, ...(s.elsewhere || [])])], has = id => !!BODIES[id];
+  o.visited = seenAll.filter(has); o.elsewhere = seenAll.filter(id => !has(id));
+  if (o.trip && !(has(o.trip.from) && has(o.trip.to))) { o.loc = o.trip.from; o.trip = null; }
+  if (!has(o.loc)) { o.loc = o.vol2 ? 'heliopausa' : 'terra'; o.obsFix = null; }
   return o;
 }
 function save(force) { S.t = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } cloudPush(force === true || (force && force.type === 'pagehide')); }
@@ -172,19 +185,20 @@ let MAP = null;
 if (MAP3D && G && R) { try { MAP = createMap3D(G, R); } catch (e) { console.error(e); MAP = null; } }
 if (MAP) { const ml = document.createElement('div'); ml.id = 'mapLab'; document.body.appendChild(ml); MAP.mount(ml);
   const bar = document.createElement('div'); bar.id = 'mapBar';
-  bar.innerHTML = '<button data-s="sun">Solar System</button><button data-s="stars">Nearby stars</button><button data-s="gal">Milky Way</button><span>Drag to turn · pinch to zoom · tap a world</span>';
+  bar.innerHTML = '<button data-s="sun">Solar System</button><button data-s="stars">Nearby stars</button><button data-s="gal">Milky Way</button>' + (PACK ? `<button data-s="extra">${PACK.tab}</button>` : '') + '<span>Drag to turn · pinch to zoom · tap a world</span>';
   document.body.appendChild(bar);
-  bar.querySelectorAll('button').forEach(b => b.onclick = () => { MAP.view.scale = b.dataset.s; buzz(8); mapBuild(); mapFocus(sel && scaleOf(sel) === b.dataset.s ? sel : mapHere(), true); }); }
+  bar.querySelectorAll('button').forEach(b => b.onclick = () => { MAP.view.scale = b.dataset.s; buzz(8); mapBuild(); mapFocus(sel && scaleOf(sel) === b.dataset.s ? sel : mapHere(), true); renderMapCard(); }); }
 function mapState() {
   const c = sel && !BODIES[sel].v2 ? check(sel) : null, o = c && c.opts[0];
-  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, here: S.trip ? null : S.loc, sel, route: !!(sel && unlocked(sel) && !S.trip), days: o ? o.days : 0,
+  return { date: S.born + S.days * 864e5, visited: S.visited, unlocked, extra: XT, here: S.trip ? null : S.loc, sel, route: !!(sel && unlocked(sel) && !S.trip), days: o ? o.days : 0,
     arrTxt: o ? fDate(S.born + (S.days + o.days) * 864e5) + ' · ' + fDays(o.days) : '' };
 }
 // where the chart's camera starts at each scale, and how near or far it can go
 const MAPV = {
   sun: { az: -2.05, el: 0.6, dist: 25, t: [0.5, 0, 1.5], min: 3, max: 60 },
   stars: { az: -1.2, el: 0.5, dist: 34, t: [0, 0, 0], min: 6, max: 110 },
-  gal: { az: 0.35, el: 0.8, dist: 56, t: [-1, 0, 1], min: 10, max: 150 }   // turned so Andromeda shows above the Sun
+  gal: { az: 0.35, el: 0.8, dist: 56, t: [-1, 0, 1], min: 10, max: 150 },  // turned so Andromeda shows above the Sun
+  extra: { az: -2.09, el: 0.55, dist: 38, t: [0, 0, 0], min: 5, max: 90 }
 };
 function mapBuild() {
   if (!MAP) return; MAP.view.style = MAP3D;
@@ -289,9 +303,10 @@ const SKYAT = {
   tita: [2, -7, 80], encelado: [280, -30, 30], urano: [103, 13, -36], miranda: [303, -36, 0], neptuno: [265, -9, -22], tritao: [70, 5, 66],
   plutao: [12, -16, 36], sol: [90, 60, 0], heliopausa: [16, 9, 22]
 };
+if (PACK) Object.assign(VIEW, PACK.view);
 const comp = () => ({ ship: [W * 0.5, H * (W < H ? 0.44 : 0.47)] });
 // how large a world stands ahead of the ship in its orbit: its radius on the screen of the first view
-const orbitR = id => VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (BODIES[id].kind === 'moon' ? 0.3 : 0.36);
+const orbitR = id => VIEW[id].hero ? Math.min(W, H * 0.75) * 0.19 : Math.min(W, H) * (parentOf(id) ? 0.3 : 0.36);
 const tripP = () => S.trip ? clamp((Date.now() - S.trip.t0) / S.trip.dur, 0, 1) : 0;
 // ---------- the flight (flight.js): how the sky is turned, where the Sun is and where the worlds are, all in one space ----------
 let nav = null, FLT = null, fltKey = '', FENV = null;
@@ -300,7 +315,11 @@ function flightEnv() {
   const nz = noseAt(), c = comp().ship, off = Math.hypot(nz.x - c[0], nz.y - c[1]), memo = {};
   return FENV = {
     key: key + (calm.matches ? 'c' : ''), N: vnorm(M3.mv(Q0, [1, 0, 0])), calm: calm.matches, sys: sysOf,
-    parent: id => BODIES[id].kind === 'moon' ? BODIES[id].parent : null,
+    parent: parentOf,
+    // a pack's worlds can say which way their sunlight comes from, how high their sun stands, where the ship settles,
+    // where their giant planet hangs, and which small moons they have (2.6 times their true size)
+    side: id => BODIES[id].side, zeta: id => BODIES[id].zeta, settle: id => BODIES[id].settle, rise: id => BODIES[id].rise,
+    moons: id => (BODIES[id].moonIds || []).map(m => { const b = BODIES[m]; return { id: m, psi: b.psi, lift: b.lift, r: b.r / b.R / 2.6 }; }),
     body: id => memo[id] != null ? memo[id] : memo[id] = LOOK[id] && VIEW[id] ? angR(orbitR(id), off, focal()) : 0,
     // a planet seen from its moon: 1.9 times its true size, so that even the Earth from the Moon is a disc and not a dot
     parentR: m => { const P = BODIES[BODIES[m].parent]; return clamp(1.9 * Math.asin(Math.min(0.9, P.R / BODIES[m].r)), 0.012, 0.52); },
@@ -358,7 +377,16 @@ const tintOf = c => c ? c.map(x => lerp(1, x, 0.55)) : null;
 const earthDays = () => S.days + (S.ex || 0) + (S.trip ? (S.trip.star ? stateAt(S.trip.pr, tripP()).e * 365.25 : tripP() * S.trip.days) : 0);
 const earthYear = (extra = 0) => fYear(S.born, earthDays() + extra);
 const betaNow = () => S.trip && S.trip.star ? stateAt(S.trip.pr, tripP()).b : 0;
-const v2No = id => 'No. ' + pad2(21 + VOL2.indexOf(id));
+// a second sun: where it stands, given the first, and its light. It turns with the sky like everything else
+function sun2At(id, Lm) {
+  const s = BODIES[id] && BODIES[id].star2; if (!s) return null;
+  return { L: M3.mv(rotAx(axis(flightEnv(), id), s.sep * Math.PI / 180), Lm), au: s.a / Math.sqrt(starLum(s)), disk: 0.00465 * s.rs / s.a, col: kelvin(s.teff) };
+}
+function drawSun2(s, v, x0, y0, f, kz, k) {
+  if (!s || v[2] > -0.03 || k <= 0.002) return;
+  const M = Math.max(W, H);
+  R.drawSun(x0 + f * v[0] / -v[2], y0 - f * v[1] / -v[2], s.disk * M * kz, (22 + 70 / Math.sqrt(s.au)) * uiScale() * kz, clamp(1.25 / Math.sqrt(s.au), 0.07, 1.5) * k, s.col);
+}
 // the Galactic centre (1) or the space between galaxies (2) on the sky, and how much of it shows (g)
 function deepNow() {
   // a place with a black hole shows the hole itself (hole.js); the painted glow is only the fallback
@@ -1659,7 +1687,7 @@ function arrive() {
 function prefetch() {
   if (!R) return;
   const ids = new Set();
-  const add = id => { if (LOOK[id]) ids.add(id); const b = BODIES[id]; if (b.kind === 'moon') ids.add(b.parent); };
+  const add = id => { if (LOOK[id]) ids.add(id); if (parentOf(id)) ids.add(parentOf(id)); (BODIES[id].moonIds || []).forEach(m => ids.add(m)); };
   add(S.loc); if (S.trip) add(S.trip.to);
   ORDER.forEach(id => { if (id !== S.loc && unlocked(id) && !S.visited.includes(id)) add(id); });
   if (S.vol2) VOL2.forEach(id => { if (id !== S.loc && unlocked(id) && !S.visited.includes(id)) add(id); });
@@ -1671,8 +1699,8 @@ function prefetch() {
 // the worlds on screen now stay in the renderer's memory, whatever the chart asks for
 function pinShown() {
   if (!R || !R.pin) return;
-  const ids = new Set(shownPoses().map(p => p.id)), b = BODIES[S.loc];
-  ids.add(S.loc); if (b.kind === 'moon') ids.add(b.parent); if (S.trip) { ids.add(S.trip.to); ids.add(S.trip.from); }
+  const ids = new Set(shownPoses().map(p => p.id));
+  ids.add(S.loc); if (parentOf(S.loc)) ids.add(parentOf(S.loc)); if (S.trip) { ids.add(S.trip.to); ids.add(S.trip.from); }
   R.pin([...ids]);
 }
 
@@ -2010,7 +2038,7 @@ const lookAlong = d => ({ pitch: clamp(Math.asin(clamp(-d[1], -1, 1)), -1.45, 1.
 
 function skyDraw(cam, gSky, tint, gStars, beta) {
   const dp = deepNow(), sk = skyFrame(cam);
-  R.setObs(obsNow());
+  R.setObs(obsNow(), hereR());
   R.setMotion(sk(velW()), beta || 0);
   R.drawSky(cam, gSky * lerp(1, dp.kind === 1 ? 0.3 : 0, dp.g), tint);
   R.drawStars(cam, gStars * lerp(1, dp.kind === 1 ? 1.1 : 0.12, dp.g));
@@ -2027,7 +2055,9 @@ const PX = id => isV2(id) ? skyOfEq(starXYZ(id)) : [0, 0, 0];
 const tripF = () => { const tr = S.trip; return tr.pr.d > 0 ? clamp(distAt(tr.pr, tripP()) / tr.pr.d, 0, 1) : 1; };
 // Thousands of light-years out, the catalogue's stars are all far behind; the ones around you would be others,
 // so on the way to the galaxies the stars stop moving after the first 40 light-years and stand in for them.
-const isDeep = id => !!(BODIES[id] && BODIES[id].deep);
+const isDeep = id => !!(BODIES[id] && (BODIES[id].deep || (BODIES[id].film && BODIES[id].ly > 150)));
+// catalogues disagree a little about distances: near a pack's world its own star may be up to a light-year off
+const hereR = () => !S.trip && BODIES[S.loc].film ? 1 : 0;
 function obsNow() {
   if (!S.trip) return isDeep(S.loc) ? S.obsFix || [0, 0, 0] : PX(S.loc);
   if (!S.trip.star) return [0, 0, 0];
@@ -2079,7 +2109,7 @@ function starGlows(cam, k) {
   glowLog.length = 0;
   for (const s of nearStars()) {
     const q = vsub(s.p, o), d = vlen(q);
-    if (d < 1e-5) continue;
+    if (d < 0.12 || (d < 1 && BODIES[S.loc].film && !S.trip)) continue;   // the star you are at: drawn as the Sun
     const m = s.m + 5 * Math.log10(d / s.d0);
     if (m > -2) continue;
     let w = skyW(vsc(q, 1 / d), cam.lon), D = 1;
@@ -2111,7 +2141,7 @@ function mapSkyCam() {
   const Gm = rows9(G2S), swap = [[1, 0, 0], [0, 0, -1], [0, 1, 0]];            // chart (x, y up, z) -> (x, -z, y)
   let A;                                                                       // chart -> the sky map
   if (v.scale === 'sun') A = M3.mul(rows9(E2S), M3.mul(M3.Rx(OBLIQ), swap));   // ecliptic -> equator -> sky
-  else if (v.scale === 'stars') A = M3.mul(Gm, swap);
+  else if (v.scale !== 'gal') A = M3.mul(Gm, swap);
   else { const a = 2.62, c = [-Math.cos(a), 0, -Math.sin(a)]; A = M3.mul(Gm, [c, [c[2], 0, -c[0]], [0, 1, 0]]); }
   const Wm = [[-1, 0, 0], [0, 0, 1], [0, -1, 0]];                               // the sky map -> the shaders' world
   return { C: M3.mul(Rv, M3.mul(M3.tr(A), M3.tr(Wm))), lon: 0, M: null, f: MAP.cam.projectionMatrix.elements[5] * H / 2, x: W / 2 - (v.offX || 0), y: H / 2 - (v.offY || 0) };
@@ -2154,7 +2184,7 @@ function render() {
         // a black hole is looked at through a long lens: the zoom changes the lens, not the size of a globe
         const cam = { C, lon: view.lon, M: skyMat(), f: focal() * (hv ? view.zoom : 1), x: view.x, y: view.y };
         if (hv) { skyDraw(cam, 0.9, [1, 1, 1], 0.9, 0); holeView(cam, C, view.id); R.finish(0); $('vMsg').hidden = true; F.clear(); return; }
-        R.setObs(obsNow()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
+        R.setObs(obsNow(), hereR()); R.setMotion(skyFrame(cam)(velW()), 0); R.drawSky(cam, 0.9, [1, 1, 1]); R.drawStars(cam, 0.9); starGlows(cam, 1);
         // the Sun (or the world's own star) stays put in the sky: turn far enough and it shines from behind the world
         const Lv = M3.mv(M3.tr(V), VIEW_L), vl = lightOf(view.id), sa = vl.au;
         if (view.id === 'sol') { const r = view.R * view.zoom; R.drawSun(view.x, view.y, 1, r * 0.4, 0.16, [1, 0.42, 0.1]); }
@@ -2162,6 +2192,7 @@ function render() {
           const k = cam.f / -Lv[2];
           R.drawSun(view.x + Lv[0] * k, view.y - Lv[1] * k, vl.disk * M, (26 + 70 / Math.sqrt(sa)) * uiScale(), clamp(1.25 / Math.sqrt(sa), 0.12, 1.5), vl.col);
         }
+        viewerSun2(V, view.x, view.y, cam.f, 1);
         drawCompanions(0, view.x, view.y, view.R * view.zoom, V, Lv, cam.f, 1);
         ok = R.drawBody(view.id, view.x, view.y, view.R * view.zoom, { spin: view.spin, L: Lv, B: heroBase(view.id), expo: 1.0, V, lc: tintOf(vl.col) });
         drawCompanions(1, view.x, view.y, view.R * view.zoom, V, Lv, cam.f, 1);
@@ -2198,10 +2229,15 @@ function render() {
     // the Sun grows and shrinks with the camera's zoom, like the worlds beside it (shownPoses)
     const kz = CV.f / focal();
     if (!mapOpen && solK < 1 && e < 1 && sun && !sl.none && cs > 0.002) R.drawSun(sun[0], sun[1], solP ? Math.min(disk * kz, solP.R) : disk * kz, (26 + 70 / Math.sqrt(au)) * uiScale() * kz, clamp(1.25 / Math.sqrt(au), 0.12, 1.5) * (1 - e) * (1 - solK) ** 2, (sl.col || [1, 0.965, 0.92]).map(c => c * cs));
+    if (!mapOpen && cs > 0.002 && e < 1) {
+      const at = S.trip ? (S.trip.star ? (tripP() < 0.5 ? S.trip.from : S.trip.to) : null) : S.loc, s2 = at && sun2At(at, L);
+      if (s2) drawSun2(s2, M3.mv(CV.rel, s2.L), CV.cx, CV.cy, CV.f, kz, cs * (1 - e));
+    }
     const vl = moving ? lightOf(view.id) : null;
     if (moving && Lv[2] < -0.02 && !vl.none) {
       const sa = vl.au, k = cam.f / -Lv[2];
       R.drawSun(cam.x + Lv[0] * k, cam.y - Lv[1] * k, vl.disk * M, (26 + 70 / Math.sqrt(sa)) * uiScale(), clamp(1.25 / Math.sqrt(sa), 0.12, 1.5) * e, vl.col);
+      viewerSun2(V, cam.x, cam.y, cam.f, e);
     }
     const lc = tintOf(sl.col);
     let hero = null;
@@ -2407,7 +2443,7 @@ const anyUpgrade = () => SYSTEMS.some(canBuy);
 const anyModule = () => MODULES.some((m, i) => modSeen(i) && modCost(m) <= S.res.metal + 1e-9);
 function canGoSomewhere() {
   if (S.trip) return false;
-  if (inV2()) return VOL2.some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && starCheck(id).go);
+  if (inV2()) return [...VOL2, ...XT].some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && starCheck(id).go);
   return ORDER.some(id => id !== S.loc && unlocked(id) && !S.visited.includes(id) && check(id).opts.some(o => o.go));
 }
 
@@ -2474,12 +2510,13 @@ function renderMap(opening) {
 }
 const mapHere = () => S.trip ? S.trip.to : S.loc;
 // which chart a world is on
-const scaleOf = id => { const b = BODIES[id]; return !b ? 'sun' : b.deep ? 'gal' : b.v2 ? 'stars' : id === 'heliopausa' && inV2() ? 'stars' : 'sun'; };
+const scaleOf = id => { const b = BODIES[id]; return !b ? 'sun' : b.film ? 'extra' : b.deep ? 'gal' : b.v2 ? 'stars' : id === 'heliopausa' && inV2() ? 'stars' : 'sun'; };
 // how far back the camera stands to frame a world (and its moons)
 function mapDist(id) {
   const sc = MAP.view.scale, k = mapK();
   if (sc === 'stars') return 17 * k;
   if (sc === 'gal') return 46 * k;
+  if (sc === 'extra') return (inX(id) ? 14 : 40) * k;
   if (id === 'heliopausa') return 36 * k;
   if (id === 'sol') return 9 * k;
   const b = BODIES[id]; if (!b) return MAPV.sun.dist * k;
@@ -2515,14 +2552,14 @@ function mapSelect(id) {
 const auTxt = a => (a < 1.5 ? nf(a, 2) : nf(a, a < 10 ? 1 : 0)) + ' AU from the Sun';
 function mapChip(id, on, note, ok = true) {
   const b = BODIES[id];
-  return `<button class="mchip${on ? ' on' : ''}${ok ? '' : ' no'}" data-id="${id}">${esc(b.v2 && b.star && !b.deep ? b.star.name : b.name.replace(/^The /, ''))}${note ? `<i>${esc(note)}</i>` : ''}</button>`;
+  return `<button class="mchip${on ? ' on' : ''}${ok ? '' : ' no'}" data-id="${id}">${esc(b.v2 && b.star && !b.deep && !b.film ? b.star.name : b.name.replace(/^The /, ''))}${note ? `<i>${esc(note)}</i>` : ''}</button>`;
 }
 function renderMapCard() {
   const here = mapHere(), fid = sel || here, b = BODIES[fid], v2 = !!b.v2 || (fid === 'heliopausa' && inV2());
   const vis = S.visited.includes(fid), un = unlocked(fid);
   $('mapKick').textContent = S.trip && fid === here ? 'Where you are going' : fid === here ? 'You are here' : vis ? 'Visited' : un ? 'Destination' : 'Not yet';
   $('mapTitle').textContent = b.name;
-  let h = `<p class="msub">${esc(b.star && b.v2 && !b.deep ? b.star.name + ' · ' + fLy(b.ly) : b.deep ? b.sub + ' · ' + fLy(b.ly) : b.sub)}${!b.v2 && b.a && fid !== 'sol' ? ' · ' + auTxt(fid === 'heliopausa' ? 121 : helioA(fid)) : ''}</p>`;
+  let h = `<p class="msub">${esc(b.film ? b.sub + ' · ' + fLy(b.ly) : b.star && b.v2 && !b.deep ? b.star.name + ' · ' + fLy(b.ly) : b.deep ? b.sub + ' · ' + fLy(b.ly) : b.sub)}${!b.v2 && b.a && fid !== 'sol' ? ' · ' + auTxt(fid === 'heliopausa' ? 121 : helioA(fid)) : ''}</p>`;
   const age = ageNow();
   if (S.trip) {
     const tr = S.trip;
@@ -2531,16 +2568,19 @@ function renderMapCard() {
       : `<p class="note">Arrival ${fDate(S.born + (S.days + tr.days) * 864e5)}, at ${nf(Math.floor(S.age + (S.days + tr.days) / 365.25), 0)} years old.</p>`;
     else h += `<p class="note">You can plan the next trip when you arrive.</p>`;
   } else if (fid === here) {
-    const dests = (v2 ? VOL2 : ORDER).filter(id => id !== S.loc && unlocked(id));
+    const dests = (v2 ? VOL2 : ORDER).filter(id => id !== S.loc && unlocked(id)), films = XT.filter(id => id !== S.loc);
     if (S.loc === 'andromeda' || (!S.vol2 && S.loc === 'heliopausa')) {
       h += `<p class="note">${S.loc === 'andromeda' ? 'This is as far as the journey goes.' : 'You have reached the heliopause, where the Sun\u2019s wind ends. Beyond here lies interstellar space.'}</p>`;
       h += `<p><button class="ghost danger" id="restart">Start a new mission</button></p>`;
     }
+    const onX = MAP && MAP.view.scale === 'extra', chip2 = id => { const c = starCheck(id); return mapChip(id, false, c.go ? fYears(c.pr.tau) : '', c.go); };
+    const hX = films.length && (v2 || onX) ? `<p class="mhd">${esc(PACK.group)} · tap one</p><div class="mchips">` + films.map(id => unlocked(id) && v2 ? chip2(id) : mapChip(id, false, '', false)).join('') + '</div>' : '';
+    if (onX) h += hX;
     if (dests.length) {
       h += `<p class="mhd">Where next · tap a world</p><div class="mchips">` + dests.map(id => {
-        if (v2) { const c = starCheck(id); return mapChip(id, false, c.go ? fYears(c.pr.tau) : '', c.go); }
+        if (v2) return chip2(id);
         const c = check(id), o = c.opts.find(x => x.go); return mapChip(id, false, o ? fDays(o.days) : '', !!o);
-      }).join('') + '</div>';
+      }).join('') + '</div>' + (onX ? '' : hX);
     } else if (S.loc !== 'andromeda' && S.loc !== 'heliopausa') h += `<p class="note">Nowhere new to go from here yet.</p>`;
   } else if (!un) {
     const by = [].concat(b.by || []);
@@ -2575,6 +2615,7 @@ function renderMapCard() {
     if (c.pl.eng.note) ws.push(c.pl.eng.note);
     h += ws.map(x => `<p class="warn">${x}</p>`).join('');
   }
+  if (b.film) h += `<p class="note">${esc(b.star && !b.deep ? 'Stands at ' + b.star.name + '. ' : '')}${esc(b.real)}</p>` + (canView(fid) ? '<div class="mchips" style="margin-top:10px"><button class="mchip" id="mView">View in 3D</button></div>' : '');
   // the worlds of the same system, one tap away
   if (!b.v2) {
     const P = b.kind === 'moon' ? b.parent : fid, fam = [P, ...ORDER.filter(m => BODIES[m].parent === P)];
@@ -2594,6 +2635,7 @@ function renderMapCard() {
   el.querySelectorAll('.mchip[data-id]').forEach(x => x.onclick = () => mapSelect(x.dataset.id));
   el.querySelectorAll('.opt').forEach(x => x.onclick = () => { const to = sel, k = x.dataset.k; if (k === 'star') askDepart(() => departStar(to)); else askDepart(() => depart(to, k)); });
   if ($('restart')) $('restart').onclick = () => askRestart();
+  if ($('mView')) $('mView').onclick = () => { cat.world = fid; cat.picked = 1; openCat('worlds'); openViewer(fid); };
 }
 // without WebGL: the list and the strip of the earlier map
 function renderMapList() {
@@ -3013,10 +3055,10 @@ function showCard2(id, tr) {
   const b = BODIES[id], age = Math.floor(ageNow()), w = WORLD[id];
   $('cKick').textContent = `Arrived · age ${nf(age, 0)}`;
   $('cName').textContent = b.name;
-  $('cSub').textContent = b.sub + (b.kind === 'exo' ? ' · artist\u2019s impression' : '');
+  $('cSub').textContent = b.sub + (b.film ? ' · ' + PACK.tag : b.kind === 'exo' ? ' · artist\u2019s impression' : '');
   $('cTrip').textContent = tr && tr.pr ? `${fYears(tr.pr.tau)} on board · ${fYears(tr.pr.te)} on Earth · ${fLy(tr.pr.d)}` : '';
   cardFacts(b.facts);
-  cardData([['From the Sun', fLy(b.ly)], b.star && !b.deep ? ['Star', b.star.name] : w.rows[0], ['On Earth', earthYear()]]);
+  cardData([['From the Sun', fLy(b.ly)], b.film ? w.rows[1] : b.star && !b.deep ? ['Star', b.star.name] : w.rows[0], ['On Earth', earthYear()]]);
   $('cGo').textContent = id === 'andromeda' ? 'See the end' : 'Continue';
   $('cView').hidden = !canView(id);
   openCard();
@@ -3218,8 +3260,8 @@ $('rGo').onclick = () => { $('rare').hidden = true; sfx.tap(); updateHUD(true); 
 // ---------- catalogue ----------
 const cat = { tab: 'types', type: 'C', fam: 0, n: 1, world: 'terra', all: false };
 const visitedW = id => S.visited.includes(id);
-const WORLD_IDS = [...WORLD_GROUPS, ...WORLD_GROUPS2].flatMap(g => g[1]);
-const worldGroups = () => S.vol2 ? [...WORLD_GROUPS, ...WORLD_GROUPS2] : WORLD_GROUPS;
+const WORLD_IDS = [...WORLD_GROUPS, ...WORLD_GROUPS2].flatMap(g => g[1]).concat(XT);
+const worldGroups = () => [...WORLD_GROUPS, ...(S.vol2 ? WORLD_GROUPS2 : []), ...(PACK ? [[PACK.group, XT]] : [])];
 const CAT_TYPES = [...TYPE_ORDER.slice(0, 16), 'rubble', 'ice', 'debris'];
 function openCat(tab) {
   closeSheets(); closeHangar(); hint('');
@@ -3307,14 +3349,14 @@ function renderCat() {
     body.querySelectorAll('.wrow').forEach(b => b.onclick = () => { cat.world = b.dataset.w; cat.picked = 1; cat.sheet = true; renderCat(); sfx.tap(); });
     if (!WORLD[cat.world] || !worldGroups().some(g => g[1].includes(cat.world))) cat.world = 'terra';
     const id = cat.world, b = BODIES[id], w = WORLD[id], v = visitedW(id), au = auOf(id), moon = b.kind === 'moon';
-    const no = b.v2 ? 21 + VOL2.indexOf(id) : id === 'sol' ? 0 : ORDER.filter(x => x !== 'sol').indexOf(id) + 1;   // the Sun is No. 00
+    const no = b.film ? PACK.code + pad2(XT.indexOf(id) + 1) : b.v2 ? 21 + VOL2.indexOf(id) : id === 'sol' ? 0 : ORDER.filter(x => x !== 'sol').indexOf(id) + 1;   // the Sun is No. 00
     const rows = id === 'sol' ? [['Closest pass', '6.1 million km above the surface'], ['Sunlight takes', fLight(au) + ' to here, 8 min 20 s to Earth'], ['Diameter', nf(b.R * 2, 0) + ' km'], ['Turns once in', w.day], ['Orbit', w.orbit], ['Gravity', w.g], ['Planets', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]]
       : !b.v2 ? [['From the Sun', fAU(au)], ['Sunlight takes', fLight(au)], ['Diameter', nf(b.R * 2, 0) + ' km'], ['Day', w.day], [moon ? 'Orbit' : 'Year', w.orbit], ['Gravity', w.g], ['Moons', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]]
-      : b.deep ? [['From the Sun', fLy(b.ly)], ...w.rows]
+      : b.deep || b.film ? [['From the Sun', fLy(b.ly)], ...w.rows]
       : [['From the Sun', fLy(b.ly)], ['Star', b.star.name + ' · ' + nf(b.star.teff, 0) + ' K'], ['Diameter', '\u2248 ' + nf(Math.round(b.R * 2 / 100) * 100, 0) + ' km' + (b.est ? ' (est.)' : '')], ['Day', w.day], ['Year', w.orbit], ['Gravity', w.g], ['Moons', w.moons], ['Temperature', w.temp], ['Atmosphere', w.atm]];
-    det.innerHTML = `<button class="close x" aria-label="Close">×</button><p class="k">No. ${pad2(no)} · ${v ? 'visited' : 'not visited yet'}</p><h3 class="pt">${esc(b.name)}</h3><p class="cs" style="margin-top:8px">${esc(b.sub)}</p>
+    det.innerHTML = `<button class="close x" aria-label="Close">×</button><p class="k">No. ${b.film ? no : pad2(no)} · ${v ? 'visited' : 'not visited yet'}</p><h3 class="pt">${esc(b.name)}</h3><p class="cs" style="margin-top:8px">${esc(b.sub)}</p>
       <div class="data">${rows.map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div>
-      ${b.kind === 'exo' ? '<p class="cnote">Artist\u2019s impression: nobody has seen this planet\u2019s surface.</p>' : ''}
+      ${b.film ? '<p class="cnote">' + esc(PACK.note) + '</p>' : b.kind === 'exo' ? '<p class="cnote">Artist\u2019s impression: nobody has seen this planet\u2019s surface.</p>' : ''}
       ${v ? '<ol>' + b.facts.map((f, i) => `<li><em>${pad2(i + 1)}</em><span>${esc(f)}</span></li>`).join('') + '</ol>' : '<p class="cnote">Visit ' + esc(nm(id)) + ' to unlock three facts about it.</p>'}
       <div class="sp"></div>${canView(id) ? '<button class="btn" id="catView">Open in 3D viewer</button>' : ''}`;
     if ($('catView')) $('catView').onclick = () => openViewer(id);
@@ -3373,6 +3415,11 @@ const view = { id: null, mode: null, x: 0, y: 0, R: 100, zoom: 1, spin: 0, tx: 0
 // the camera starts where the game's camera is, so the sky carries on from the main screen
 const viewStart = () => ({ yaw: 0, pitch: P0, C0: camRot(P0, 0), lon: mainCam().lon });
 const VIEW_L = norm([-0.62, 0.38, 0.69]);
+function viewerSun2(V, x, y, f, k) {
+  const s = sun2At(view.id, VIEW_L); if (!s) return;
+  const a = BODIES[view.id].star2.sep * Math.PI / 180;
+  drawSun2(s, M3.mv(M3.tr(V), M3.mv(rotAx(norm([0.4, 0.9, 0.05]), a), VIEW_L)), x, y, f, 1, k);
+}
 
 // ---------- what else is in the sky around the world in the viewer (seen, not touched) ----------
 // Around a planet: its moons, on its equator (the Moon's orbit is tipped about 23° to Earth's). Their sizes are true
@@ -3386,7 +3433,7 @@ const v3 = {
   add: (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
   sc: (a, k) => [a[0] * k, a[1] * k, a[2] * k]
 };
-const moonsOf = id => ORDER.filter(m => BODIES[m] && BODIES[m].parent === id && LOOK[m]);
+const moonsOf = id => BODIES[id].moonIds || ORDER.filter(m => BODIES[m] && BODIES[m].parent === id && LOOK[m]);
 const tiltRoll = id => 0.45 * (BODIES[id].tilt || 0) * Math.PI / 180;
 // the world's own frame in the viewer, before the camera moves (rows: its x, y, z axes)
 const heroBase = id => M3.mul(M3.Rx(view.tx), M3.Rz(-tiltRoll(id)));
@@ -3396,7 +3443,7 @@ function companions() {
   if (key === compKey) return compList;
   compKey = key; compList = [];
   const Rh = view.R, f = focal(), hw = Math.max(0.6, (W / 2 - 24) / Rh);
-  if (b.kind !== 'moon') {
+  if (!parentOf(id)) {
     // the moons around a planet: aim each one at a spot across the screen, behind the planet or beside it
     const ms = moonsOf(id); if (!ms.length) return compList;
     const B0 = heroBase(id), axis = M3.mv(M3.tr(B0), [0, 1, 0]);
@@ -3955,7 +4002,7 @@ $('awOk').onclick = () => { $('away').hidden = true; sfx.tap(); };
 function introProgress() {
   if ($('intro').hidden) return;
   const p = R ? R.progress() : 1;
-  const need = [S.loc]; const b = BODIES[S.loc]; if (b.kind === 'moon') need.push(b.parent);
+  const need = [S.loc]; if (parentOf(S.loc)) need.push(parentOf(S.loc));
   const ready = !R || (R.skyReady() && need.every(id => !LOOK[id] || R.ready(id)));
   $('iLoad').textContent = ready ? (cloud.done ? '' : 'Looking for your save…') : 'Generating planets… ' + Math.round(p * 100) + '%';
   $('iGo').disabled = !ready || !cloud.done;
