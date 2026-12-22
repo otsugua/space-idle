@@ -530,10 +530,15 @@ export function createMap3D(G, R) {
     }
     return best;
   }
+  // every world that can be picked, and where it is on the screen now
+  function spots() {
+    const [cw, ch] = G.size();
+    return picks.filter(q => q.w).map(q => { const v = q.p.clone().project(cam); return { id: q.id, x: (v.x + 1) / 2 * cw, y: (1 - v.y) / 2 * ch, z: v.z }; }).filter(q => q.z < 1);
+  }
   // where a world sits on the chart at this scale (the Sun's place when it isn't on it)
   const posOf = id => { const q = picks.find(p => p.id === id); return q ? q.p.clone() : null; };
   return {
-    scene, cam, view, build, frame, pick, camUpdate, shown, posOf, sunR: SUN_R,
+    scene, cam, view, build, frame, pick, spots, camUpdate, shown, posOf, sunR: SUN_R,
     mount: root => { labRoot = root; },
     clear: () => { labels.forEach(l => l.el.remove()); labels.length = 0; }
   };

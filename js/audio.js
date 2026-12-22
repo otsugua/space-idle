@@ -496,6 +496,9 @@ export function radioSkip(d) {
 export function setVolume(v) { vol = Math.max(0, Math.min(1, v)); if (ac && musicOn) ramp(musicBus, 0.75 * vol); }
 
 function ramp(node, v) { if (!ac) return; node.gain.cancelScheduledValues(ac.currentTime); node.gain.setTargetAtTime(v, ac.currentTime, 0.4); }
+// browsers let sound start only from a touch: is it running, and try again after one
+export const audioOn = () => !!ac && ac.state === 'running';
+export const audioWake = () => wake();
 function wake() { if (ac && (musicOn || sfxOn) && ac.state === 'suspended') ac.resume(); }
 export function setMusic(v) {
   if (!ac) { musicOn = v; return; }

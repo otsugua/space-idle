@@ -1014,6 +1014,14 @@ html[data-dark] #card{background:rgba(var(--ink-rgb),.86);box-shadow:0 10px 40px
   #small p{margin:12px 0 0;font:400 16px/1.5 var(--fm);color:var(--soft);max-width:26em;text-wrap:balance}
 }
 @media (max-height:360px){#small i{width:64px;height:64px;border-radius:15px}#small h1{margin-top:14px}#small p{margin-top:8px}}
+/* a game controller: the ring round the chosen button, and the list of buttons in Settings */
+#padRing{position:fixed;left:0;top:0;z-index:50;pointer-events:none;border:2.5px solid var(--ochre);border-radius:6px;box-shadow:0 0 0 1.5px rgba(0,0,0,.65),inset 0 0 0 1.5px rgba(0,0,0,.45),0 0 16px 1px color-mix(in srgb,var(--ochre) 55%,transparent);transition:transform .11s ease-out,width .11s ease-out,height .11s ease-out}
+#padRing.off{border-style:dashed;opacity:.7}
+#padRing.hit{animation:padhit .22s ease-out}
+@keyframes padhit{0%{box-shadow:0 0 0 5px var(--ochre)}}
+.padd{border-top:0;margin-top:12px;padding-top:0}.pads{margin:2px 0 8px}.pads>div{display:flex;gap:14px;padding:6px 0;border-top:1px solid var(--rule);font:400 12.5px/1.45 var(--fm)}
+.pads dt{flex:0 0 42%;font-weight:700}.pads dd{margin:0;color:var(--soft)}
+@media (prefers-reduced-motion:reduce){#padRing{transition:none;animation:none}}
 </style>
 </head>
 <body>
@@ -1088,6 +1096,7 @@ html[data-dark] #card{background:rgba(var(--ink-rgb),.86);box-shadow:0 10px 40px
     <div class="sw"><div><p><b>Music</b></p><p class="note">Ambient and deep techno, composed by the ship.</p></div><button id="swMusic" class="tog" role="switch" aria-checked="true" aria-label="Music">ON</button></div>
     <div class="sw"><div><p><b>Sound effects</b></p><p class="note">Beams, captures, letters and alarms.</p></div><button id="swSfx" class="tog" role="switch" aria-checked="true" aria-label="Sound effects">ON</button></div>
     <div class="sw"><div><p><b>Vibration</b></p><p class="note" id="vibeNote"></p></div><button id="swVibe" class="tog" role="switch" aria-checked="true" aria-label="Vibration">ON</button></div>
+    <div class="sw"><div style="flex:1"><p><b>Controller</b></p><p class="note" id="padNote"></p><details class="about padd"><summary>What each button does</summary><dl class="pads" id="padKeys"></dl></details></div></div>
     <div class="sw"><div style="flex:1"><p><b>Interface</b></p><p class="note" id="uiNote"></p><div class="uis" id="uiPick" role="radiogroup" aria-label="Interface style"></div></div></div>
     <div class="sw"><div><p><b>Graphics</b></p><p class="note" id="gfxNote"></p></div><button id="swGfx" class="tog wide" aria-label="Graphics">AUTO</button></div>
     <div class="sw"><div><p><b>Light tunnel</b></p><p class="note">The rush of light on trips to the stars: an artistic touch.</p></div><button id="swTunnel" class="tog" role="switch" aria-checked="true" aria-label="Light tunnel">ON</button></div>

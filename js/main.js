@@ -16,7 +16,8 @@ import './parts2.js';
 import './crew.js';
 import './cabin.js';
 import { createMap3D, setMapPal } from './map3d.js';
-import { audioInit, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
+import { createPad } from './pad.js';
+import { audioInit, audioOn, audioWake, setMusic, setSfx, setMood, setPaused, sfx, STATIONS, radioInfo, onRadio, radioState, radioLoad, radioTune, radioSkip, setVolume } from './audio.js';
 
 // an optional pack of extra worlds (pack.js), a galaxy of its own: the game does without it when the file isn't there
 const PACK = await import('./pack.js').then(m => m.default, () => null);
@@ -737,7 +738,7 @@ function spawnRock(reg, forced) {
     seed: 1 + Math.floor(rnd() * 1e6), state: 'free', spec, photo, dist: photo ? Math.round(30 + rnd() * 370) : 0, age: 0,
     heavy: !spec && type !== 'rubble' && type !== 'debris' && d >= heavyD(type)
   });
-  if (photo && !S.hints.photo) { S.hints.photo = 1; hint('Something rare, too big to pull in: tap it, and the beam lifts a sample off its surface as it passes.', 6000); }
+  if (photo && !S.hints.photo) { S.hints.photo = 1; hint(`Something rare, too big to pull in: ${say('tap it', 'mark it and press {a}')}, and the beam lifts a sample off its surface as it passes.`, 6000); }
 }
 const started3D = () => S.started && !!ship;
 function addRock(o) {
@@ -1036,7 +1037,7 @@ function attach(q, o) {
   if (!q.auto) tug(vsub(o.p, tipW(q.tip)), clamp(0.05 + o.mass / 900, 0.05, 0.22));
   q.rock = o; o.state = 'reel'; q.phase = 'reel'; q.k = 0; q.p0 = o.p.slice(); q.v0 = o.v.slice(); q.ten = 0;
   q.heavy = !!o.heavy; q.dur = q.heavy ? clamp(0.8 + o.mass / 150, 1.6, 4) : 0.8;
-  if (q.heavy && !q.auto && !S.hints.heavy) { S.hints.heavy = 1; hint('Heavy rock: tap it to pull it in faster. Not too fast, or the beam loses its hold.', 6000); }
+  if (q.heavy && !q.auto && !S.hints.heavy) { S.hints.heavy = 1; hint(`Heavy rock: ${say('tap it', 'press {a}')} to pull it in faster. Not too fast, or the beam loses its hold.`, 6000); }
   play('shoot', true);
 }
 // a rubble pile is loose rocks held by weak gravity, like Bennu and Ryugu: the harpoon scatters it.
@@ -1152,7 +1153,7 @@ function drawEdgeMarks(a) {
     chevron(m, col, (o.haz ? 0.75 + 0.25 * Math.sin(t * 11) : o.spec ? 0.7 + 0.3 * Math.sin(t * 5) : 0.7) * a, o.haz ? 'Collision course' : Math.round(dist) + ' m');
     edgeMarks.push({ x: m.x, y: m.y, p: o.p });
   }
-  if (off.length && !S.hints.edge) { S.hints.edge = 1; hint('Rocks come from every side now. The marks at the edge point to them: tap one to turn toward it, or drag.', 8000); }
+  if (off.length && !S.hints.edge) { S.hints.edge = 1; hint('Rocks come from every side now. The marks at the edge point to them: ' + say('tap one to turn toward it, or drag.', 'push the left stick that way to turn toward one.'), 8000); }
 }
 // the radiant of a stream: a ring in the sky where the stones come from, or a red mark at the edge
 function drawRadiant(a) {
@@ -1369,7 +1370,7 @@ function spawnHazard() {
   addRock({ type, d, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * ROCKS[type].d, rad: d / 2, scale: 0.05, p: vadd(T, vsc(u, dist)), v: vsc(u, -dist / HAZ_T),
     vr: (rnd() - 0.5) * 1.8, x: W * 2, y: 0, z: -1, r: 0, seed: 1 + Math.floor(rnd() * 1e6), state: 'free', age: 0, haz: { t0: t } });
   play('alarm'); toast('Collision course · tap the stone', true);
-  if (!S.hints.haz) { S.hints.haz = 1; hint('A stone is heading straight for the ship. Tap it: the beam pushes it off course.', 7000); }
+  if (!S.hints.haz) { S.hints.haz = 1; hint(`A stone is heading straight for the ship. ${say('Tap it', 'Press {a}')}: the beam pushes it off course.`, 7000); }
 }
 // knock it off its path, sideways as you see it
 function nudge(o, k) {
@@ -1465,7 +1466,7 @@ function spawnComet() {
   const p = vadd(CV.pos, vadd(vsc(fwd, dist), vadd(vsc(r[0], -side * 0.85 * hw), vsc(r[1], y))));
   comet = { p, v: vadd(vsc(r[0], side * 1.7 * hw / COMET_T), vsc(r[1], -0.12 * hh / COMET_T)), k: 0, tail: dist * 0.45 };
   sfx.tap?.();
-  if (!S.hints.comet) { S.hints.comet = 1; hint('A comet! Tap it before it passes to fly through its tail.', 7000); }
+  if (!S.hints.comet) { S.hints.comet = 1; hint(`A comet! ${say('Tap it', 'Mark it and press {a}')} before it passes to fly through its tail.`, 7000); }
 }
 function catchComet() {
   const c = comet; comet = null; cometNext = COMET_GAP();
@@ -1698,7 +1699,7 @@ function depart(to, kind) {
   if (!storm.phase) storm.next = Math.min(storm.next, 12 + rnd() * 13);
   closeSheets(); closeHangar(true);
   play('depart'); fx.shake = 1.15; fx.go = t;
-  if (!S.hints.tap) hint('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.');
+  if (!S.hints.tap) hint(say('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.', 'The left stick marks an asteroid and {a} pulls it in. The right stick looks around the ship.'));
   else if (op.now > op.was) hint('Outpost left behind. Legacy ' + op.now + '%: every module now makes ' + op.now + '% more.', 6000);
   save(); updateHUD(true);
 }
@@ -2368,7 +2369,7 @@ function render() {
       ctx.font = SPOT; ctx.textBaseline = 'alphabetic';
       for (const [o, d] of near) {
         const s = Math.max(9, o.r * 1.25), col = o.spec ? TIERS[o.spec.tier].col : F.CREAM;
-        ctx.globalAlpha = 0.55 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 5, col, 1.2);
+        ctx.globalAlpha = 0.55 * rockA; if (o !== aim.o || !padOn()) F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 5, col, 1.2);
         ctx.fillStyle = col; ctx.fillText(Math.round(d) + ' m', o.x + s + 4, o.y - s + 8);
       }
       ctx.globalAlpha = 1;
@@ -2383,6 +2384,7 @@ function render() {
     // big stones in a stream get red brackets
     if (!hudOff) for (const o of rocks) if (o.big && o.state === 'free' && o.z > 0.3) { const s = Math.max(12, o.r * 1.4) + Math.sin(t * 6) * 2; ctx.globalAlpha = 0.85 * rockA; F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.6); ctx.font = SPOT; ctx.fillStyle = F.VERM; ctx.fillText('Big stone', o.x + s + 4, o.y - s + 8); ctx.globalAlpha = 1; }
     if (hz <= 0 && !hudOff) drawHazards(ctx, rockA);
+    if (hz <= 0) drawAim(ctx, rockA);
     if (hz <= 0) { drawEdgeMarks(rockA); if (S.started) drawRadiant(rockA); drawComet(rockA); } else edgeMarks = [];
     // a locked shot: brackets on the rock, and the point where harpoon and rock will meet
     if (!hudOff) for (const q of tethers) if (q.lock && q.phase === 'shoot' && q.lock.z > 0.3) { const o = q.lock, s = Math.max(12, o.r * 1.35); F.brackets(o.x - s, o.y - s, o.x + s, o.y + s, 7, F.VERM, 1.8); }
@@ -2437,6 +2439,7 @@ function frame(now) {
   // time played: only while the game is open and a mission has begun
   if (S.started && !document.hidden && raw > 0) { const d = Math.min(1, raw); S.played = (S.played || 0) + d; S.playedAll = (S.playedAll || 0) + d; }
   if (!$('sheetSet').hidden && Math.floor(S.played / 60) !== playShown) showPlayed();
+  try { PAD.tick(Math.min(0.1, raw)); } catch (e) { console.error(e); }
   try { if (!held) { update(dt); render(); } } catch (e) { console.error(e); }
   hopStep();
   // keep the frame rate up: render the planets at a lower resolution if frames are slow
@@ -3761,6 +3764,7 @@ addEventListener('keydown', e => { if ((e.key === 'p' || e.key === 'P') && !e.me
 
 // test hook, only with ?debug in the address
 if (location.search.includes('debug')) window.__si = {
+  PAD: () => PAD, get aim() { return aim; }, aimSpots: () => aimSpots(), aimStep: () => aimStep(), MAPSEL: () => sel, ck, hang, hud: () => hudOff,
   place: list => { pruneRocks(() => false); for (const q of list) { const dir = rayDir(q.sx, q.sy), k = q.z / -vdot(CV.rows[2], dir), p = vadd(CV.pos, vsc(dir, k)), info = ROCKS[q.type] || ROCKS.C, d = q.d;
     addRock({ type: q.type, mass: 4 / 3 * Math.PI * Math.pow(d / 2, 3) * (info.d || 1), d, rad: q.rad || d / 2, scale: 1, p, v: [0, 0, 0], vr: 0.15, x: 0, y: 0, z: -1, r: 0, split: !!q.split, seed: q.seed || 7, state: 'free', spec: q.spec != null ? SPECIMENS[q.spec] : null, photo: !!q.photo, dist: q.photo ? 120 : 0, age: 0, heavy: !!q.heavy }); } },
  shown: () => shownPoses(true), depart, capture, chain: () => chain, spawnHazard, hazOn, impact, makeGoals, goalAdd, view, bumpStreak, setHazT: v => (hazT = v), setAct: () => (lastAct = t), arrive, edgeMarks: () => edgeMarks, lookToward, stormProf, cam3, CV, proj, fireAt, fireBest, recentre, orbitBy, zoomCam, G: () => G, ship: () => ship, openHangar, closeHangar, showSetup, companions, setReal: n => R && R.setReal(n), setSky: n => R && R.setSky(n), view, vt, S: () => S, rocks: () => rocks, tethers: () => tethers, spawn: spawnRock, collect, openCat, openViewer, SPECIMENS, fireRay, onTap, storm, stormWarn, radioInfo,
@@ -4002,7 +4006,7 @@ function renderSettings() {
   sw('swMusic', S.music); sw('swSfx', S.sound); sw('swVibe', S.vibe && canVibe, !canVibe); sw('swTunnel', S.tunnel !== false); sw('swHalo', S.halo !== false);
   { const b = $('swGfx'), lv = gfxLevel(); b.textContent = gfxAuto() ? 'AUTO' : GFX_NAMES[lv].toUpperCase(); $('gfxNote').textContent = (gfxAuto() ? 'Now: ' : '') + GFX_NAMES[lv] + ['. Fastest.', '. Shadows and light from the world ahead.', '. Plus surface detail and shading in the corners.', '. Plus glow from engines and lights.'][lv]; }
   $('vibeNote').textContent = canVibe ? 'Short pulses when you catch an asteroid, upgrade, depart or arrive.' : "This browser doesn't allow vibration (browsers on iPhone and iPad never do).";
-  showPlayed();
+  showPlayed(); renderPad();
   $('scrNote').textContent = `${STANDALONE ? 'Home Screen app' : 'In the browser'} · page ${innerWidth} × ${innerHeight} · screen ${screen.width} × ${screen.height}`;
   $('setStats').textContent = `Mission ${pad2(S.mission || 1)} · day ${nf(Math.floor(missionDay()) + 1, 0)} · ${plur(S.visited.length - 1, 'world')} visited · ${plur(S.caught, 'object')} caught.`;
 }
@@ -4081,6 +4085,118 @@ const mapK = () => W < H ? 1.9 : 1;
 function mapTap(x, y) {
   const id = MAP.pick(x, y); if (!id || !BODIES[id]) return;
   mapSelect(id);
+}
+// ---------- a game controller ----------
+// pad.js reads the sticks and buttons; here is what they do. The left stick marks a rock and jumps from one to the next,
+// A (or the cross) sends the beam to it, the right stick looks around, the triggers zoom. In the panels a ring walks from button to button.
+const padOn = () => PAD.on();
+const say = (touch, pad) => padOn() ? pad.replace(/\{(\w+)\}/g, (m, k) => PAD.names()[k]) : touch;
+const aim = { o: null, t: -9, haz: null, want: null, wantT: -9 };
+// what the beam could go for right now: rocks within reach, a stone on its way to the ship, a heavy rock already held, a comet
+function aimSpots() {
+  const from = tipW(tipI), Rg = range(), out = [], see = (x, y) => x > 0 && x < W && y > 0 && y < H;
+  for (const o of rocks) {
+    if ((o.state !== 'free' && o.state !== 'target') || !(o.z > 0.3) || (o.photo && o.shot) || !see(o.x, o.y)) continue;
+    if (!o.haz && vlen(vsub(o.p, from)) > Rg) continue;
+    if (tethers.some(q => q.lock === o && q.phase === 'shoot')) continue;
+    out.push({ o, x: o.x, y: o.y, r: o.r });
+  }
+  for (const q of tethers) if (q.phase === 'reel' && q.heavy && q.rock && q.rock.z > 0.3 && see(q.rock.x, q.rock.y)) out.push({ o: q.rock, q, x: q.rock.x, y: q.rock.y, r: q.rock.r });
+  if (comet) { const c = proj(comet.p); if (c[2] > 0.3 && see(c[0], c[1])) out.push({ o: comet, comet: 1, x: c[0], y: c[1], r: 16 }); }
+  return out;
+}
+// the mark stays on a rock while the beam can still go for it; then it moves to the next: a stone on a collision course,
+// a heavy rock being pulled in, or the rock the beam would reach first
+function aimStep() {
+  const sp = aimSpots(), hz0 = sp.find(q => q.o.haz);
+  if (hz0 && aim.haz !== hz0.o) { aim.haz = hz0.o; if (aim.o !== hz0.o) { aim.o = hz0.o; aim.t = t; } }
+  if (aim.want) { const q = sp.find(q => q.o === aim.want); if (q) { aim.o = q.o; aim.t = t; aim.want = null; } else if (t - aim.wantT > 3) aim.want = null; }
+  let cur = sp.find(q => q.o === aim.o);
+  if (!cur && sp.length) {
+    const from = tipW(tipI), v = hSpeed(), late = q => q.o.haz ? -2 : q.q ? -1 : q.comet ? 1e6 : (intercept(q.o, from, v) || { t: 1e5 }).t;
+    cur = sp.map(q => [q, late(q)]).sort((a, b) => a[1] - b[1])[0][0]; aim.t = t;
+  }
+  aim.o = cur ? cur.o : null;
+  return cur || null;
+}
+// the next one in the direction of the stick; with none on screen that way, the camera turns to a mark at the edge
+const toward = (list, x0, y0, dx, dy) => { let best = null, bs = 1e9; for (const q of list) { const x = q.x - x0, y = q.y - y0, d = Math.hypot(x, y); if (d < 6) continue; const c = (x * dx + y * dy) / d; if (c < 0.45) continue; const s = d * (1 + 3 * (1 - c)); if (s < bs) { bs = s; best = q; } } return best; };
+function aimMove(dx, dy, again) {
+  const cur = aimStep(), x0 = cur ? cur.x : CV.cx, y0 = cur ? cur.y : CV.cy;
+  const n = toward(aimSpots().filter(q => q.o !== aim.o), x0, y0, dx, dy);
+  if (n) { aim.o = n.o; aim.t = t; aim.want = null; sfx.tap(); return; }
+  if (again) return;
+  const m = toward(edgeMarks, CV.cx, CV.cy, dx, dy); if (!m) return;
+  lookToward(m.p, m.dir); sfx.tap(); aim.want = m.p ? rocks.find(o => o.p === m.p) || (comet && comet.p === m.p ? comet : null) : null; aim.wantT = t;
+}
+function aimFire() {
+  const q = aimStep();
+  if (!q) { const m = edgeMarks[0]; if (m) { lookToward(m.p, m.dir); sfx.tap(); } else fireBest(); return; }
+  if (q.q) { if (t - aim.t > 0.35) pull(q.q); return; }   // the mark has just moved to a heavy rock: a quick press meant for the last one doesn't tug it
+  S.hints.padN = (S.hints.padN || 0) + 1;
+  if (q.comet) catchComet(); else aimAt(q.o, q.o.x, q.o.y);
+}
+function drawAim(ctx, a) {
+  if (!padOn() || hudOff || !S.started || PAD.layer() !== 'fly') return;
+  const q = aimStep(); if (!q) return;
+  const k = 1 - Math.pow(1 - clamp((t - aim.t) / 0.22, 0, 1), 3), s = Math.max(17, q.r * 1.55) * (1.7 - 0.7 * k) + Math.sin(t * 5);
+  ctx.globalAlpha = (0.4 + 0.6 * k) * a; F.brackets(q.x - s, q.y - s, q.x + s, q.y + s, Math.max(8, s * 0.42), q.o.haz ? F.VERM : F.OCHRE, 2.6);
+  // which button, until you know it
+  if ((S.hints.padN || 0) < 6 || q.q) { ctx.font = SPOT; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = q.o.haz ? F.VERM : F.OCHRE; ctx.fillText(PAD.names().a, q.x, q.y + s + (q.q ? 30 : 17)); ctx.textAlign = 'left'; }
+  ctx.globalAlpha = 1;
+}
+// the right stick, in radians a second. Outside, the camera circles the ship; in the cockpit the head turns
+function padLook(x, y, dt) {
+  if (ck.on && !hang.open) { const k = dt * CV.f / Math.max(1, ck.zoom); orbitBy(-x * 1.7 * k, -y * 1.2 * k); }
+  else orbitBy(x * 2.1 * dt / 0.0065, y * 1.4 * dt / 0.0065);
+}
+const viewLook = (x, y, dt) => { const k = 1.9 * dt / Math.max(1, Math.sqrt(view.zoom)); view.touch = t; view.yaw -= x * k; view.pitch = clamp(view.pitch + y * k * 0.8, -1.45, 1.45); };
+function padMenu() { if (hudOff) setHud(false); closeHangar(); menu(); sfx.tap(); }
+function padMap() { if (hudOff) setHud(false); menu(false); $('bMap').click(); }
+const press = id => () => $(id).click(), up = id => !$(id).hidden;
+// what is on top, and what the controller does there. 'fly' is the game itself; null while something is moving
+function padLayer() {
+  if (hop || !R) return null;
+  if (up('confirm')) return { id: 'confirm', roots: [$('confirm')], first: '#cfNo', back: press('cfNo') };
+  if (up('away')) return { id: 'away', sudden: 1, roots: [$('away')], back: press('awOk') };
+  if (up('setup')) return { id: 'setup', roots: [$('setup')], first: '#bLaunch', pane: () => $('setup') };
+  if (up('intro')) return $('intro').classList.contains('out') ? null : { id: 'intro', roots: [$('intro')], first: '#iGo', menu: press('iGo') };
+  if (up('viewer')) return vt.dir < 0 ? null : { id: 'viewer', look: viewLook, zoom: f => zoomBy(1 / f), back: closeViewer, centre: press('vReset'), hide: () => setHud(!hudOff) };
+  if (up('cat')) return { id: 'cat', roots: [$('cat')], first: ['.tile.on', '.spec.on', '.allg .on', '.wrow.on'], back: closeCat, tabs: () => [...document.querySelectorAll('.ctabs button')], look: cat.tab === 'worlds' && view.mode === 'cat' ? viewLook : null, pane: () => $('catDet') };
+  if (up('rare')) return { id: 'rare', sudden: 1, roots: [$('rare')], first: '#rGo', back: press('rGo'), pane: () => $('rare') };
+  if (up('card')) return { id: 'card', sudden: 1, roots: [$('card')], first: '#cGo', back: press('cGo'), pane: () => $('card') };
+  if (hang.open) return { id: 'ship', roots: [$('hPanel')], first: hang.tab === 'sys' ? ['#sGo', '.s-sys.on'] : hang.tab === 'mods' ? '.m-buy:not(:disabled)' : '.p-dot[aria-pressed=true]', back: press('hClose'), menu: padMenu, look: padLook, zoom: zoomCam,
+    centre: () => { hang.daz = hang.del = 0; hang.dk = 1; }, tabs: () => [$('tSys'), $('tMods'), $('tPaint')] };
+  if (up('menu')) return { id: 'menu', roots: [$('menu')], back: () => { menu(false); sfx.tap(); }, menu: padMenu, map: padMap };
+  if (up('sheetMap')) return { id: 'map', roots: [$('sheetMap'), ...(MAP ? [$('mapBar')] : [])], fresh: 1, first: ['#mapList .opt', '#mapList .mchip'], back: () => { closeSheets(); sfx.tap(); }, map: padMap, menu: padMenu, pane: () => $('mapList').scrollHeight > $('mapList').clientHeight + 2 ? $('mapList') : $('sheetMap'),
+    ...(MAP ? { look: (x, y, dt) => mapTurn(x * 260 * dt, y * 230 * dt), zoom: mapZoom, centre: () => mapFocus(sel || mapHere()), tabs: () => [...document.querySelectorAll('#mapBar button[data-s]')],
+      pick: (dx, dy) => { const l = MAP.spots().filter(q => BODIES[q.id]), c = l.find(q => q.id === (sel || mapHere())), n = toward(l.filter(q => q !== c), c ? c.x : W * 0.33, c ? c.y : H / 2, dx, dy); if (n) mapSelect(n.id); } } : {}) };
+  const id = SHEETS.find(up);
+  if (id) return { id, roots: [$(id)], first: id === 'sheetRadio' ? '#rPlay' : null, back: () => { closeSheets(); sfx.tap(); }, menu: padMenu, map: padMap, pane: () => $(id), side: id === 'sheetRadio' ? d => $(d > 0 ? 'rNext' : 'rPrev').click() : null };
+  if (!S.started || !ship) return null;
+  return { id: 'fly', fly: 1, look: padLook, zoom: zoomCam, pick: aimMove, fire: aimFire, map: padMap, menu: padMenu, hide: () => setHud(!hudOff), cockpit: () => setCockpit(!ck.on),
+    centre: () => (ck.on ? recentre() : recentre(false, true)), back: () => { if (hudOff) setHud(false); else if (ck.on) setCockpit(false); } };
+}
+// playing without touching the screen: keep it from going dark while the pad is in use, where the browser allows it
+let awake = null, awakeT = -1e9, padT = -1e9, soundT = 0;
+function padUsed() {
+  const now = performance.now(); padT = now; lastAct = t;
+  if (!awake && navigator.wakeLock && now - awakeT > 20000) { awakeT = now; navigator.wakeLock.request('screen').then(l => { awake = l; l.addEventListener('release', () => { awake = null; }); }, () => { }); }
+  if (!S.started || PAD.layer() !== 'fly' || !$('hint').hidden) return;
+  if (!S.hints.pad) { S.hints.pad = 1; hint(say('', 'Controller: the left stick marks a rock, {a} pulls it in, {x} is the map and {menu} the menu. Every button is listed in Settings.'), 10000); }
+  // browsers start sound only after a touch
+  else if (!soundT && (S.sound || S.music) && !audioOn()) { soundT = 1; hint('Touch the screen once to turn the sound on.', 8000); }
+}
+setInterval(() => { if (awake && performance.now() - padT > 300000) awake.release(); }, 30000);
+addEventListener('pointerup', () => { if (S.started) audioWake(); }, true);
+const PAD = createPad({ layer: padLayer, used: padUsed, no: () => sfx.tap(), link: (more, name) => { if (S && S.started) toast(more ? name + ' connected' : 'Controller disconnected', !more); if (up('sheetSet')) renderPad(); } });
+// the row in Settings: what is connected, and what every button does
+function renderPad() {
+  const n = PAD.names(), c = PAD.count();
+  $('padNote').textContent = !PAD.allowed() ? 'This page is not allowed to read controllers.' : c ? 'Connected: ' + PAD.name() + '.' : 'None connected. Pair one in the Bluetooth settings, then press any of its buttons.';
+  setHTML($('padKeys'), [['Left stick', 'Mark a rock; choose a world on the map'], [n.a, 'Send the beam, or press the button in the ring'], ['Right stick', 'Look around; press it to look ahead again'], [n.l2 + ' ' + n.r2 + ', or up and down', 'Zoom'],
+    [n.x, 'Map'], [n.y, 'Cockpit'], [n.b, 'Close, or go back'], ['Direction buttons', 'Move the ring'], [n.l1 + ' ' + n.r1, 'Change tab, or track on the radio'], [n.menu, 'Menu'], [n.view, 'Hide or show the interface']]
+    .map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join(''));
 }
 // a touch that moves less than 8 px is a tap; more, and it turns the camera. Two fingers zoom.
 const ptrs = new Map(); let gest = null;
@@ -4195,7 +4311,7 @@ function go(launch) {
   setTimeout(() => ($('intro').hidden = true), 900);
   if (!S.msg.sent.m0) queueFor('start', 1);
   if (S.loc === 'terra' && !S.trip && S.visited.length === 1) hint('Open the map and set off for the Moon.');
-  else if (S.trip && !S.hints.tap) hint('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.');
+  else if (S.trip && !S.hints.tap) hint(say('Tap an asteroid: the beam locks on and pulls it in. Drag to look around the ship.', 'The left stick marks an asteroid and {a} pulls it in. The right stick looks around the ship.'));
   if (launch) play('depart', true);
   updateHUD(true); save();
 }
