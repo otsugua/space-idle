@@ -333,7 +333,7 @@ export function createMap3D(G, R) {
     const hb = BODIES[st.here], away = hb && hb.ly && hb.ra;
     if (away && !(st.extra || []).includes(st.here)) {
       const u = galOf(st.here), q = xrho(hb.ly), P = V(u[0] * q, u[2] * q, -u[1] * q);
-      list.push({ p: [P.x, P.y, P.z], c: [1, 0.8, 0.6], s: 14 }); label(hb.name, P.clone().add(V(0, -0.75, 0)), 'here', '');
+      list.push({ p: [P.x, P.y, P.z], c: [1, 0.8, 0.6], s: 14 }); label(hb.name, P.clone().add(V(0, -0.15, 0)), 'here', '').el.style.marginLeft = '-72px';   // beside the dot: other worlds may stand right there
     }
     label('The Sun', V(0, 0.95, 0), away ? '' : 'here', '');
     picks.push({ id: 'heliopausa', p: V(0, 0, 0), w: 0 }, { id: '@here', p: V(0, 0, 0), w: 0 });
